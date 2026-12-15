@@ -65,6 +65,19 @@ def format_report(report: ScanReport) -> str:
     else:
         lines.append(f"Ollama: not reachable at {report.ollama_host}")
 
+    if report.llama_cpp is not None:
+        llama = report.llama_cpp
+        lines.append(f"llama.cpp: {llama.host} ({llama.display_name})")
+        details: List[str] = []
+        if llama.n_ctx is not None:
+            details.append(f"n_ctx={llama.n_ctx}")
+        if llama.total_slots is not None:
+            details.append(f"slots={llama.total_slots}")
+        if llama.build_info:
+            details.append(f"build {llama.build_info}")
+        if details:
+            lines.append("  " + ", ".join(details))
+
     lines.append("Running models:")
     if report.running:
         for model in report.running:

@@ -9,6 +9,7 @@ from unittest import mock
 from gpu_doctor.benchmark import BenchmarkResult
 from gpu_doctor.cli import main, parse_contexts
 from gpu_doctor.diagnose import ScanReport
+from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaModel, RunningModel
 
 
@@ -67,10 +68,11 @@ class CliTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()) as scan_mock:
             with contextlib.redirect_stdout(out):
-                code = main(["scan", "--benchmark", "--tokens", "16"])
+                code = main(["scan", "--benchmark", "--tokens", "16", "--llama-host", "http://127.0.0.1:9999"])
         self.assertEqual(code, 0)
         self.assertTrue(scan_mock.call_args.kwargs["benchmark"])
         self.assertEqual(scan_mock.call_args.kwargs["benchmark_tokens"], 16)
+        self.assertEqual(scan_mock.call_args.kwargs["llama_host"], "http://127.0.0.1:9999")
 
     def test_scan_rejects_non_positive_tokens(self) -> None:
         err = io.StringIO()
@@ -127,6 +129,34 @@ class CliTests(unittest.TestCase):
                 code = main(["benchmark"])
         self.assertEqual(code, 1)
         self.assertIn("no model found", err.getvalue())
+
+    def test_benchmark_llama_cpp_backend(self) -> None:
+        result = BenchmarkResult(
+            model="qwen2.5",
+            num_ctx=8192,
+            generated_tokens=16,
+            eval_duration_s=0.4,
+            wall_time_s=0.5,
+            tokens_per_second=40.0,
+        )
+        out = io.StringIO()
+        info = LlamaCppInfo(host="http://127.0.0.1:8080", model_alias="qwen2.5", n_ctx=8192)
+        with mock.patch("gpu_doctor.cli.LlamaCppClient") as client_cls, mock.patch(
+            "gpu_doctor.cli.run_llama_cpp_benchmark", return_value=result
+        ) as bench:
+            client_cls.return_value.info.return_value = info
+            with contextlib.redirect_stdout(out):
+                code = main(["benchmark", "--backend", "llama-cpp", "--tokens", "16"])
+        self.assertEqual(code, 0)
+        self.assertEqual(bench.call_count, 1)
+        self.assertIn("Benchmark: qwen2.5 (num_ctx=8192)", out.getvalue())
+
+    def test_benchmark_llama_cpp_rejects_context_override(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["benchmark", "--backend", "llama-cpp", "--contexts", "4096"])
+        self.assertEqual(code, 2)
+        self.assertIn("managed by llama.cpp server startup", err.getvalue())
 
 
 if __name__ == "__main__":

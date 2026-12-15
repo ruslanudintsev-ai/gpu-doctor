@@ -8,8 +8,9 @@ import sys
 from typing import List, Optional, Sequence
 
 from . import __version__
-from .benchmark import run_benchmark
+from .benchmark import run_benchmark, run_llama_cpp_benchmark
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
+from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
 from .report import format_benchmark, format_report, format_tune
 from .tune import tune
@@ -55,6 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan_parser.add_argument("--timeout", type=float, default=3.0, help="Ollama request timeout")
     scan_parser.add_argument(
+        "--llama-host",
+        default=None,
+        help="llama.cpp server URL (default: auto-probe http://127.0.0.1:8080)",
+    )
+    scan_parser.add_argument(
         "--benchmark",
         action="store_true",
         help="Run a short generation benchmark and include its speed in the report",
@@ -69,9 +75,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     bench_parser = subparsers.add_parser(
         "benchmark",
-        help="Measure generation speed (tokens/s) with Ollama.",
+        help="Measure generation speed (tokens/s) with Ollama or llama.cpp.",
     )
-    bench_parser.add_argument("--host", default=DEFAULT_HOST, help="Ollama API base URL")
+    bench_parser.add_argument(
+        "--backend",
+        choices=["ollama", "llama-cpp"],
+        default="ollama",
+        help="Runtime to benchmark (default: ollama)",
+    )
+    bench_parser.add_argument(
+        "--host",
+        default=None,
+        help="Server base URL (default depends on --backend)",
+    )
     bench_parser.add_argument("--model", default=None, help="Model name to benchmark")
     bench_parser.add_argument("--tokens", type=int, default=64, help="Tokens to generate")
     bench_parser.add_argument("--num-ctx", type=int, default=None, help="Context size")
@@ -131,6 +147,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 contexts=contexts,
                 benchmark=args.benchmark,
                 benchmark_tokens=args.tokens,
+                llama_host=args.llama_host,
             )
             if args.json:
                 print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
@@ -142,12 +159,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
+            if args.backend == "llama-cpp":
+                if args.contexts or args.num_ctx is not None:
+                    print(
+                        "Error: --contexts/--num-ctx are managed by llama.cpp server startup (--ctx-size).",
+                        file=sys.stderr,
+                    )
+                    return 2
+                host = args.host or DEFAULT_LLAMA_HOST
+                llama_client = LlamaCppClient(host, timeout=args.timeout)
+                llama_info = llama_client.info()
+                llama_result = run_llama_cpp_benchmark(
+                    llama_client,
+                    model=llama_info.display_name,
+                    tokens=args.tokens,
+                    num_ctx=llama_info.n_ctx,
+                )
+                if args.json:
+                    print(
+                        json.dumps(llama_result.to_dict(), ensure_ascii=False, indent=2)
+                    )
+                else:
+                    print(format_benchmark(llama_result))
+                return 0
             contexts: List[Optional[int]]
             if args.contexts:
                 contexts = list(parse_contexts(args.contexts))
             else:
                 contexts = [args.num_ctx]
-            client = OllamaClient(args.host, timeout=args.timeout)
+            host = args.host or DEFAULT_HOST
+            client = OllamaClient(host, timeout=args.timeout)
             try:
                 model = resolve_model(client, args.model)
             except OllamaError as exc:
@@ -190,6 +231,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except OllamaError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except LlamaCppError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
