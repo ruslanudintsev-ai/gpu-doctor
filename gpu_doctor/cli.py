@@ -11,7 +11,8 @@ from . import __version__
 from .benchmark import run_benchmark
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
-from .report import format_benchmark, format_report
+from .report import format_benchmark, format_report, format_tune
+from .tune import tune
 
 
 def parse_contexts(raw: str) -> List[int]:
@@ -81,6 +82,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_parser.add_argument("--timeout", type=float, default=120.0, help="Request timeout")
     bench_parser.add_argument("--json", action="store_true", help="Print JSON results")
+
+    tune_parser = subparsers.add_parser(
+        "tune",
+        help="Benchmark candidate context sizes and recommend one that fits VRAM.",
+    )
+    tune_parser.add_argument("--host", default=DEFAULT_HOST, help="Ollama API base URL")
+    tune_parser.add_argument("--model", default=None, help="Model name to tune")
+    tune_parser.add_argument("--nvidia-smi", default="nvidia-smi", help="Path to nvidia-smi")
+    tune_parser.add_argument(
+        "--contexts",
+        default=",".join(str(c) for c in DEFAULT_CONTEXTS),
+        help="Comma-separated context sizes to compare",
+    )
+    tune_parser.add_argument("--tokens", type=int, default=32, help="Tokens to generate per context")
+    tune_parser.add_argument("--timeout", type=float, default=300.0, help="Ollama request timeout")
+    tune_parser.add_argument("--json", action="store_true", help="Print JSON result")
     return parser
 
 
@@ -150,6 +167,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.json:
                 print(json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2))
             return 0
+
+        if args.command == "tune":
+            if args.tokens <= 0:
+                print("Error: --tokens must be positive.", file=sys.stderr)
+                return 2
+            contexts = parse_contexts(args.contexts)
+            client = OllamaClient(args.host, timeout=args.timeout)
+            result = tune(
+                client,
+                model=args.model,
+                contexts=contexts,
+                tokens=args.tokens,
+                nvidia_smi_executable=args.nvidia_smi,
+            )
+            if args.json:
+                print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(format_tune(result))
+            return 0 if result.model is not None else 1
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

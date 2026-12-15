@@ -6,6 +6,7 @@ from typing import List
 
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
+from .tune import TuneResult
 
 SEVERITY_LABELS = {
     "error": "ERROR",
@@ -107,4 +108,56 @@ def format_benchmark(result: BenchmarkResult) -> str:
         lines.append("  speed: unknown")
     else:
         lines.append(f"  speed: {result.tokens_per_second:.1f} tok/s")
+    return "\n".join(lines)
+
+
+def format_tune(result: TuneResult) -> str:
+    lines: List[str] = ["GPU Doctor Tune", "================"]
+    lines.append(f"Model: {result.model or 'not found'}")
+    if result.free_vram_gib is not None:
+        lines.append(f"Free VRAM: {result.free_vram_gib:.2f} GiB")
+    if result.weights_gib is not None:
+        lines.append(f"Model weights: {result.weights_gib:.2f} GiB")
+
+    if result.candidates:
+        lines.append("")
+        lines.append(f"{'num_ctx':>8}  {'KV f16':>10}  {'est total':>10}  {'fits':>5}  {'speed':>12}")
+        for candidate in result.candidates:
+            kv = (
+                f"{candidate.kv_cache_gib:.2f} GiB"
+                if candidate.kv_cache_gib is not None
+                else "unknown"
+            )
+            total = (
+                f"{candidate.estimated_total_gib:.2f} GiB"
+                if candidate.estimated_total_gib is not None
+                else "unknown"
+            )
+            if candidate.fits_vram is True:
+                fits = "yes"
+            elif candidate.fits_vram is False:
+                fits = "no"
+            else:
+                fits = "?"
+            if candidate.error:
+                speed = "failed"
+            elif candidate.speed_tok_s is not None:
+                speed = f"{candidate.speed_tok_s:.1f} tok/s"
+            elif candidate.fits_vram is False:
+                speed = "skipped"
+            else:
+                speed = "n/a"
+            lines.append(
+                f"{candidate.num_ctx:>8}  {kv:>10}  {total:>10}  {fits:>5}  {speed:>12}"
+            )
+
+    if result.recommended is not None:
+        lines.append(f"Recommended: num_ctx={result.recommended}")
+    else:
+        lines.append("Recommended: none")
+
+    if result.notes:
+        lines.append("Notes:")
+        for note in result.notes:
+            lines.append(f"  - {note}")
     return "\n".join(lines)
