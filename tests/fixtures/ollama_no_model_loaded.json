@@ -1,0 +1,10 @@
+{
+  "name": "Ollama installed model but nothing loaded",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [],
+  "model_info": {},
+  "expected_codes": ["no_model_loaded"],
+  "absent_codes": ["no_models", "model_fully_on_gpu"]
+}

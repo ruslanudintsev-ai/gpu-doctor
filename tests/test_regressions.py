@@ -45,6 +45,9 @@ class FixtureClient:
             for item in fixture.get("running", [])
         ]
         self._model_info = fixture.get("model_info") or {}
+        self._show_error = fixture.get("show_error")
+        self._generate_response = fixture.get("generate_response") or {}
+        self._generate_error = fixture.get("generate_error")
 
     def version(self) -> str:
         if self._error:
@@ -64,7 +67,21 @@ class FixtureClient:
     def show(self, model: str) -> Dict[str, Any]:
         if self._error:
             raise OllamaError(self._error)
+        if self._show_error:
+            raise OllamaError(self._show_error)
         return self._model_info
+
+    def generate(
+        self,
+        model: str,
+        prompt: str,
+        num_predict: int = 64,
+        num_ctx: Optional[int] = None,
+        keep_alive: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if self._generate_error:
+            raise OllamaError(self._generate_error)
+        return dict(self._generate_response)
 
 
 def make_runner(fixture: Dict[str, Any]):
@@ -134,9 +151,12 @@ class RegressionFixtureTests(unittest.TestCase):
                 report = scan(
                     client,
                     nvidia_smi_runner=make_runner(fixture),
-                    environment={},
+                    environment=fixture.get("environment", {}),
                     wddm_memory=make_wddm(fixture.get("wddm")),
+                    llama_host=fixture.get("llama_host"),
                     llama_cpp=make_llama_info(fixture.get("llama_cpp")),
+                    benchmark=bool(fixture.get("benchmark")),
+                    benchmark_tokens=int(fixture.get("benchmark_tokens", 16)),
                 )
                 codes = {finding.code for finding in report.findings}
                 for expected in fixture.get("expected_codes", []):

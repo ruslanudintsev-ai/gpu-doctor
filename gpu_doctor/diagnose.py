@@ -291,6 +291,22 @@ def _add_model_findings(
                 weights_bytes = model.size_bytes
                 break
 
+    if free_bytes and weights_bytes and not running and weights_bytes > free_bytes * 0.95:
+        findings.append(
+            Finding(
+                "warn",
+                "model_larger_than_free_vram",
+                (
+                    f"{selected} weights ({weights_bytes / GIB:.2f} GiB) exceed free VRAM "
+                    f"({free_bytes / GIB:.2f} GiB). The model will spill to system RAM."
+                ),
+                [
+                    "Use a smaller quantization or model that fits in VRAM.",
+                    "Close GPU applications that consume VRAM and rerun the scan.",
+                ],
+            )
+        )
+
     if model_info and free_bytes and weights_bytes and contexts:
         reference = max(int(context) for context in contexts)
         reference_est = kv_estimates.get(reference)
@@ -341,22 +357,6 @@ def _add_model_findings(
                         ),
                     )
                 )
-    elif model_info and free_bytes and weights_bytes and not running:
-        if weights_bytes > free_bytes * 0.95:
-            findings.append(
-                Finding(
-                    "warn",
-                    "model_larger_than_free_vram",
-                    (
-                        f"{selected} weights ({weights_bytes / GIB:.2f} GiB) exceed free VRAM "
-                        f"({free_bytes / GIB:.2f} GiB). The model will spill to system RAM."
-                    ),
-                    [
-                        "Use a smaller quantization or model that fits in VRAM.",
-                        "Close GPU applications that consume VRAM and rerun the scan.",
-                    ],
-                )
-            )
 
     return selected, model_info, kv_estimates
 

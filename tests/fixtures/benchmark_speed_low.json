@@ -1,0 +1,26 @@
+{
+  "name": "Low but acceptable generation speed",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 4096
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "benchmark": true,
+  "benchmark_tokens": 5,
+  "generate_response": {"eval_count": 5, "eval_duration": 1000000000},
+  "expected_codes": ["model_fully_on_gpu", "context_fits", "speed_low"],
+  "absent_codes": ["speed_very_slow", "speed_ok", "speed_slow_offload"]
+}
