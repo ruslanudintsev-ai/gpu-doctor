@@ -27,6 +27,11 @@ class ContextParsingTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch("gpu_doctor.cli.load_config", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def dummy_report(self) -> ScanReport:
         return ScanReport(
             gpus=[],

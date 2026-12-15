@@ -6,6 +6,7 @@ import io
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from gpu_doctor.cli import main
 from gpu_doctor.rules import RULES, RULES_BY_CODE, all_rules, rule_codes
@@ -53,6 +54,11 @@ class RulesCatalogTests(unittest.TestCase):
 
 
 class RulesCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch("gpu_doctor.cli.load_config", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_rules_text(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

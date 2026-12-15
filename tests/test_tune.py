@@ -401,6 +401,12 @@ class LlamaCppTuneTests(NoWddmMixin, unittest.TestCase):
 
 
 class TuneCliTests(NoWddmMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch("gpu_doctor.cli.load_config", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def sample_result(self) -> TuneResult:
         return TuneResult(
             model="llama3.2:3b",
