@@ -174,6 +174,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="llama.cpp server URL (default: config llama_host or auto-probe http://127.0.0.1:8080)",
     )
     scan_parser.add_argument(
+        "--scan-logs",
+        action="store_true",
+        help="Scan Ollama server logs for CUDA fallback and memory errors",
+    )
+    scan_parser.add_argument(
+        "--ollama-log",
+        default=None,
+        metavar="PATH",
+        help="Scan this Ollama log file (implies --scan-logs)",
+    )
+    scan_parser.add_argument(
         "--benchmark",
         action="store_true",
         help="Run a short generation benchmark and include its speed in the report",
@@ -387,6 +398,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 benchmark=args.benchmark,
                 benchmark_tokens=tokens,
                 llama_host=llama_host,
+                scan_logs=args.scan_logs,
+                ollama_log_path=args.ollama_log,
             )
             data = report.to_dict(redact=args.redact)
             if args.html:

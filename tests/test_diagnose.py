@@ -537,5 +537,101 @@ class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):
         self.assertIsNone(report.to_dict()["llama_cpp"])
 
 
+class OllamaRuntimeDiagnosticTests(NoWddmMixin, unittest.TestCase):
+    def test_multiple_loaded_models_warns(self) -> None:
+        size = 2 * GIB
+        client = FakeClient(
+            installed=[
+                OllamaModel(name="llama3.2:3b", size_bytes=size),
+                OllamaModel(name="qwen2.5:7b", size_bytes=size),
+            ],
+            running=[
+                RunningModel(name="llama3.2:3b", size_bytes=size, size_vram_bytes=size),
+                RunningModel(name="qwen2.5:7b", size_bytes=size, size_vram_bytes=size),
+            ],
+            model_info=llama_info(),
+        )
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
+        finding = next(f for f in report.findings if f.code == "multiple_loaded_models")
+        self.assertEqual(finding.severity, "warn")
+        self.assertIn("2 models", finding.message)
+
+    def test_context_exceeds_model(self) -> None:
+        info = llama_info()
+        info["llama.context_length"] = 8192
+        client = FakeClient(
+            installed=[OllamaModel(name="llama3.2:3b", size_bytes=2 * GIB)],
+            running=[
+                RunningModel(
+                    name="llama3.2:3b",
+                    size_bytes=2 * GIB,
+                    size_vram_bytes=2 * GIB,
+                    context_length=32768,
+                )
+            ],
+            model_info=info,
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={"OLLAMA_CONTEXT_LENGTH": "32768"},
+        )
+        finding = next(f for f in report.findings if f.code == "context_exceeds_model")
+        self.assertIn("8192", finding.message)
+        self.assertIn("32768", finding.message)
+
+    def test_context_within_limit_no_finding(self) -> None:
+        info = llama_info()
+        info["llama.context_length"] = 32768
+        client = FakeClient(
+            installed=[OllamaModel(name="llama3.2:3b", size_bytes=2 * GIB)],
+            running=[
+                RunningModel(
+                    name="llama3.2:3b",
+                    size_bytes=2 * GIB,
+                    size_vram_bytes=2 * GIB,
+                    context_length=4096,
+                )
+            ],
+            model_info=info,
+        )
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
+        self.assertNotIn("context_exceeds_model", finding_codes(report))
+
+    def test_max_loaded_models_env_finding(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={"OLLAMA_MAX_LOADED_MODELS": "3"},
+        )
+        self.assertIn("max_loaded_models", finding_codes(report))
+
+    def test_log_scan_findings(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "server.log"
+            log.write_text("CUDA error: out of memory\nfalling back to CPU\n", encoding="utf-8")
+            client = FakeClient()
+            report = scan(
+                client,
+                nvidia_smi_runner=fake_nvidia_smi(),
+                environment={},
+                ollama_log_path=str(log),
+            )
+        codes = finding_codes(report)
+        self.assertIn("ollama_log_cuda_fallback", codes)
+        self.assertIn("ollama_log_memory_error", codes)
+
+    def test_log_scan_disabled_by_default(self) -> None:
+        client = FakeClient()
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
+        self.assertFalse(
+            [f for f in report.findings if f.code.startswith("ollama_log_")]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,11 @@ Severities are `ok`, `info`, `warn` and (reserved) `error`. Some rules report
 | `speed_low` | info | speed | Generation speed is between 3 and 8 tokens per second. |
 | `speed_ok` | ok | speed | Generation speed is at least 8 tokens per second. |
 | `parallel_slots` | info | ollama | `OLLAMA_NUM_PARALLEL` is greater than 1 and reserves KV-cache slots for multiple requests. |
+| `max_loaded_models` | info | ollama | `OLLAMA_MAX_LOADED_MODELS` is greater than 1 and allows multiple models to stay loaded. |
+| `multiple_loaded_models` | warn | ollama | More than one model is loaded in Ollama at the same time, competing for VRAM. |
+| `context_exceeds_model` | warn | ollama | Configured context length exceeds the model's trained context length. |
+| `ollama_log_cuda_fallback` | warn | logs | Ollama server log contains CUDA/GPU initialization problems or CPU fallback messages. |
+| `ollama_log_memory_error` | warn | logs | Ollama server log contains GPU memory allocation errors. |
 | `wddm_desktop_usage` | info\|warn | windows | Windows WDDM reports dedicated GPU memory in use while `nvidia-smi` reports less; effective free VRAM is reduced. |
 | `wddm_shared_memory` | info\|warn | windows | Windows reports significant shared GPU memory usage on the primary adapter. |
 | `ollama_vram_process` | info | windows | Ollama/llama.cpp GPU process memory attribution from WDDM counters. |

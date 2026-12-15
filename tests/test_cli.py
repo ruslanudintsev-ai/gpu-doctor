@@ -80,6 +80,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(scan_mock.call_args.kwargs["benchmark_tokens"], 16)
         self.assertEqual(scan_mock.call_args.kwargs["llama_host"], "http://127.0.0.1:9999")
 
+    def test_scan_log_flags_forwarded(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()) as scan_mock:
+            with contextlib.redirect_stdout(out):
+                code = main(["scan", "--ollama-log", "server.log"])
+        self.assertEqual(code, 0)
+        self.assertEqual(scan_mock.call_args.kwargs["ollama_log_path"], "server.log")
+        self.assertFalse(scan_mock.call_args.kwargs["scan_logs"])
+
     def test_scan_rejects_non_positive_tokens(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
