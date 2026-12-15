@@ -3,9 +3,12 @@ from __future__ import annotations
 import subprocess
 import unittest
 from typing import Any, Dict, List, Optional
+from unittest import mock
 
 from gpu_doctor.diagnose import ScanReport, diagnose_speed, scan
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
+from gpu_doctor.report import format_report
+from gpu_doctor.windows import GpuAdapterMemory, GpuProcessMemory, WddmMemoryInfo
 
 GIB = 1024 ** 3
 GPU_CSV = "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n"
@@ -99,7 +102,14 @@ def finding_codes(report: ScanReport) -> List[str]:
     return [finding.code for finding in report.findings]
 
 
-class ScanTests(unittest.TestCase):
+class NoWddmMixin:
+    def setUp(self) -> None:
+        patcher = mock.patch("gpu_doctor.diagnose.query_wddm_memory", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class ScanTests(NoWddmMixin, unittest.TestCase):
     def test_partial_cpu_offload_detected(self) -> None:
         running = [
             RunningModel(
@@ -201,7 +211,7 @@ class ScanTests(unittest.TestCase):
         self.assertIsNone(data["benchmark"])
 
 
-class BenchmarkScanTests(unittest.TestCase):
+class BenchmarkScanTests(NoWddmMixin, unittest.TestCase):
     def make_client(
         self,
         running_ratio: float = 1.0,
@@ -266,7 +276,7 @@ class BenchmarkScanTests(unittest.TestCase):
         self.assertIsNone(report.benchmark)
 
 
-class EnvironmentFindingTests(unittest.TestCase):
+class EnvironmentFindingTests(NoWddmMixin, unittest.TestCase):
     def test_parallel_slots_finding(self) -> None:
         client = FakeClient()
         report = scan(
@@ -294,6 +304,95 @@ class SpeedTests(unittest.TestCase):
         self.assertEqual(diagnose_speed(5.0, True).code, "speed_low")
         self.assertEqual(diagnose_speed(30.0, True).code, "speed_ok")
         self.assertEqual(diagnose_speed(30.0, False).code, "speed_slow_offload")
+
+
+class WddmDiagnosticTests(unittest.TestCase):
+    def make_wddm(self, dedicated_gib: float, shared_gib: float) -> WddmMemoryInfo:
+        adapter = GpuAdapterMemory(
+            name="luid_0x00000000_0x0000D6B0_phys_0",
+            dedicated_usage_bytes=int(dedicated_gib * GIB),
+            shared_usage_bytes=int(shared_gib * GIB),
+            total_committed_bytes=int((dedicated_gib + shared_gib) * GIB),
+        )
+        process = GpuProcessMemory(
+            pid=1234,
+            process_name="chrome",
+            dedicated_usage_bytes=int(0.5 * GIB),
+            shared_usage_bytes=int(0.25 * GIB),
+            adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
+        )
+        return WddmMemoryInfo(adapters=[adapter], processes=[process])
+
+    def test_wddm_dedicated_usage_reduces_effective_free_vram(self) -> None:
+        size = 3 * GIB
+        client = FakeClient(
+            installed=[OllamaModel(name="llama3.2:3b", size_bytes=size)],
+            running=[
+                RunningModel(
+                    name="llama3.2:3b",
+                    size_bytes=size,
+                    size_vram_bytes=size,
+                    context_length=4096,
+                )
+            ],
+            model_info=llama_info(),
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(
+                gpu_csv="NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n"
+            ),
+            environment={},
+            wddm_memory=self.make_wddm(2.0, 1.5),
+        )
+        codes = finding_codes(report)
+        self.assertIn("context_pressure", codes)
+        self.assertNotIn("context_fits", codes)
+        self.assertIn("wddm_desktop_usage", codes)
+        self.assertIn("wddm_shared_memory", codes)
+        self.assertTrue(any(f.severity == "warn" for f in report.findings if f.code == "wddm_desktop_usage"))
+        data = report.to_dict()
+        self.assertEqual(data["wddm"]["primary_adapter"]["dedicated_usage_gib"], 2.0)
+        self.assertEqual(data["wddm"]["processes"][0]["process_name"], "chrome")
+
+    def test_small_wddm_usage_is_info(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(
+                gpu_csv="NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n"
+            ),
+            environment={},
+            wddm_memory=self.make_wddm(0.44, 0.83),
+        )
+        desktop = next(f for f in report.findings if f.code == "wddm_desktop_usage")
+        shared = next(f for f in report.findings if f.code == "wddm_shared_memory")
+        self.assertEqual(desktop.severity, "info")
+        self.assertEqual(shared.severity, "info")
+
+    def test_no_wddm_section_without_data(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=None,
+        )
+        self.assertIsNone(report.to_dict()["wddm"])
+        self.assertNotIn("wddm_desktop_usage", finding_codes(report))
+
+    def test_report_renders_wddm_section(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=self.make_wddm(0.44, 0.83),
+        )
+        text = format_report(report)
+        self.assertIn("Windows GPU memory (WDDM):", text)
+        self.assertIn("chrome (pid 1234)", text)
+        self.assertIn("dedicated: 0.44 GiB", text)
 
 
 if __name__ == "__main__":

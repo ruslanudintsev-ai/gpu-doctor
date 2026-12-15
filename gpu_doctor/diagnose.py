@@ -18,9 +18,11 @@ from .gpu import (
 )
 from .kv import KvCacheEstimate, estimate_kv_cache
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
+from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
 
 DEFAULT_CONTEXTS = (2048, 4096, 8192, 16384)
 GIB = 1024.0 ** 3
+AUTO_WDDM = object()
 
 
 @dataclass
@@ -56,6 +58,7 @@ class ScanReport:
     cuda_version: Optional[str] = None
     environment: Dict[str, str] = field(default_factory=dict)
     benchmark: Optional[BenchmarkResult] = None
+    wddm: Optional[WddmMemoryInfo] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -110,12 +113,36 @@ class ScanReport:
             "cuda_version": self.cuda_version,
             "environment": dict(self.environment),
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
+            "wddm": _wddm_to_dict(self.wddm),
             "findings": [finding.to_dict() for finding in self.findings],
         }
 
 
 def _normalise_model_name(name: str) -> str:
     return name[: -len(":latest")] if name.endswith(":latest") else name
+
+
+def _wddm_to_dict(wddm: Optional[WddmMemoryInfo]) -> Optional[Dict[str, Any]]:
+    if wddm is None or wddm.primary_adapter is None:
+        return None
+    adapter = wddm.primary_adapter
+    return {
+        "primary_adapter": {
+            "name": adapter.name,
+            "dedicated_usage_gib": round(adapter.dedicated_usage_gib, 3),
+            "shared_usage_gib": round(adapter.shared_usage_gib, 3),
+            "total_committed_gib": round(adapter.total_committed_gib, 3),
+        },
+        "processes": [
+            {
+                "pid": proc.pid,
+                "process_name": proc.process_name,
+                "dedicated_usage_gib": round(proc.dedicated_usage_gib, 3),
+                "shared_usage_gib": round(proc.shared_usage_gib, 3),
+            }
+            for proc in wddm.primary_processes[:10]
+        ],
+    }
 
 
 def models_match(left: str, right: str) -> bool:
@@ -158,6 +185,7 @@ def _add_model_findings(
     requested_model: Optional[str],
     contexts: List[int],
     findings: List[Finding],
+    free_bytes: Optional[int],
 ) -> tuple:
     selected: Optional[str] = requested_model
     if not selected and running:
@@ -254,7 +282,6 @@ def _add_model_findings(
                 weights_bytes = model.size_bytes
                 break
 
-    free_bytes = int(gpus[0].memory_free_mib * 1024 * 1024) if gpus else None
     if model_info and free_bytes and weights_bytes and contexts:
         reference = max(int(context) for context in contexts)
         reference_est = kv_estimates.get(reference)
@@ -349,6 +376,54 @@ def _add_environment_findings(environment: Dict[str, str], findings: List[Findin
             )
 
 
+def _add_wddm_findings(
+    gpus: List[GpuInfo],
+    wddm: Optional[WddmMemoryInfo],
+    findings: List[Finding],
+) -> None:
+    if wddm is None:
+        return
+    adapter = wddm.primary_adapter
+    if adapter is None:
+        return
+    nvidia_used_gib = gpus[0].memory_used_gib if gpus else 0.0
+    if adapter.dedicated_usage_gib >= 0.25 and adapter.dedicated_usage_gib > nvidia_used_gib + 0.1:
+        effective_bytes = effective_free_vram_bytes(gpus, wddm)
+        effective_gib = effective_bytes / GIB if effective_bytes is not None else 0.0
+        severity = "warn" if adapter.dedicated_usage_gib >= 0.75 else "info"
+        findings.append(
+            Finding(
+                severity,
+                "wddm_desktop_usage",
+                (
+                    f"Windows WDDM reports {adapter.dedicated_usage_gib:.2f} GiB dedicated GPU memory in use, "
+                    f"while nvidia-smi reports {nvidia_used_gib:.2f} GiB used. "
+                    f"Effective free VRAM is closer to {effective_gib:.2f} GiB."
+                ),
+                [
+                    "Close GPU-heavy apps or browser tabs before loading a large model.",
+                    "Choose context sizes and quantization that fit the effective VRAM estimate.",
+                ],
+            )
+        )
+    if adapter.shared_usage_gib >= 0.5:
+        severity = "warn" if adapter.shared_usage_gib >= 1.0 else "info"
+        findings.append(
+            Finding(
+                severity,
+                "wddm_shared_memory",
+                (
+                    f"Windows reports {adapter.shared_usage_gib:.2f} GiB of shared GPU memory "
+                    "on the primary adapter (system RAM used by GPU workloads)."
+                ),
+                [
+                    "Shared GPU memory is often used by browsers and desktop apps; "
+                    "close unused apps for more VRAM headroom."
+                ],
+            )
+        )
+
+
 def scan(
     client: OllamaClient,
     nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
@@ -358,10 +433,12 @@ def scan(
     benchmark: bool = False,
     benchmark_tokens: int = 32,
     environment: Optional[Dict[str, str]] = None,
+    wddm_memory: Any = AUTO_WDDM,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
     env_overrides = inspect_environment() if environment is None else dict(environment)
+    wddm = query_wddm_memory() if wddm_memory is AUTO_WDDM else wddm_memory
 
     gpus: List[GpuInfo] = []
     gpu_error: Optional[str] = None
@@ -417,6 +494,7 @@ def scan(
     selected_model: Optional[str] = None
     model_info: Optional[Dict[str, Any]] = None
     kv_estimates: Dict[int, Optional[KvCacheEstimate]] = {}
+    free_bytes = effective_free_vram_bytes(gpus, wddm)
     if not ollama_error:
         selected_model, model_info, kv_estimates = _add_model_findings(
             client=client,
@@ -426,6 +504,7 @@ def scan(
             requested_model=model,
             contexts=context_list,
             findings=findings,
+            free_bytes=free_bytes,
         )
 
     benchmark_result: Optional[BenchmarkResult] = None
@@ -456,6 +535,7 @@ def scan(
             )
 
     _add_environment_findings(env_overrides, findings)
+    _add_wddm_findings(gpus, wddm, findings)
 
     return ScanReport(
         gpus=gpus,
@@ -473,4 +553,5 @@ def scan(
         cuda_version=cuda_version,
         environment=env_overrides,
         benchmark=benchmark_result,
+        wddm=wddm,
     )

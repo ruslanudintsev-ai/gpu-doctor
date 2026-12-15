@@ -41,6 +41,25 @@ def format_report(report: ScanReport) -> str:
                 f"  pid {proc.pid}: {proc.process_name} ({proc.used_memory_gib:.2f} GiB)"
             )
 
+    if report.wddm is not None and report.wddm.primary_adapter is not None:
+        adapter = report.wddm.primary_adapter
+        lines.append("Windows GPU memory (WDDM):")
+        lines.append(
+            f"  dedicated: {adapter.dedicated_usage_gib:.2f} GiB, "
+            f"shared: {adapter.shared_usage_gib:.2f} GiB, "
+            f"committed: {adapter.total_committed_gib:.2f} GiB"
+        )
+        top_processes = report.wddm.primary_processes[:5]
+        if top_processes:
+            lines.append("  Top GPU processes:")
+            for proc in top_processes:
+                label = proc.process_name or "unknown"
+                lines.append(
+                    f"    {label} (pid {proc.pid}): "
+                    f"{proc.dedicated_usage_gib:.2f} GiB dedicated, "
+                    f"{proc.shared_usage_gib:.2f} GiB shared"
+                )
+
     if report.ollama_version:
         lines.append(f"Ollama: {report.ollama_version} at {report.ollama_host}")
     else:

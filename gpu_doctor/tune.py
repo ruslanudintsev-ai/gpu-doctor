@@ -7,9 +7,10 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from .benchmark import BenchmarkResult, run_benchmark
-from .diagnose import DEFAULT_CONTEXTS, models_match, scan
+from .diagnose import AUTO_WDDM, DEFAULT_CONTEXTS, models_match, scan
 from .kv import estimate_kv_cache
 from .ollama import OllamaClient, OllamaError
+from .windows import WddmMemoryInfo, effective_free_vram_bytes
 
 GIB = 1024.0 ** 3
 
@@ -79,6 +80,7 @@ def tune(
     tokens: int = 32,
     nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     nvidia_smi_executable: str = "nvidia-smi",
+    wddm_memory: Any = AUTO_WDDM,
 ) -> TuneResult:
     """Benchmark candidate context sizes and recommend one that fits VRAM."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
@@ -90,12 +92,13 @@ def tune(
         contexts=context_list,
         benchmark=False,
         environment={},
+        wddm_memory=wddm_memory,
     )
     if report.ollama_error:
         raise OllamaError(report.ollama_error)
 
-    free_vram_gib = report.gpus[0].memory_free_gib if report.gpus else None
-    free_bytes = int(free_vram_gib * GIB) if free_vram_gib is not None else None
+    free_bytes = effective_free_vram_bytes(report.gpus, report.wddm)
+    free_vram_gib = free_bytes / GIB if free_bytes is not None else None
 
     selected = report.selected_model
     if not selected:
