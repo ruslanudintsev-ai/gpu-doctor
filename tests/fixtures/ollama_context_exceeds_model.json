@@ -1,0 +1,25 @@
+{
+  "name": "Configured context exceeds trained model context",
+  "environment": {"OLLAMA_CONTEXT_LENGTH": "32768"},
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 16384
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.context_length": 8192,
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "expected_codes": ["context_exceeds_model", "model_fully_on_gpu"],
+  "absent_codes": ["partial_cpu_offload"]
+}

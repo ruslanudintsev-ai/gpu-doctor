@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from gpu_doctor.diagnose import scan
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
+from gpu_doctor.schema_check import validate
 from gpu_doctor.windows import (
     GpuAdapterMemory,
     GpuProcessMemory,
@@ -16,6 +17,11 @@ from gpu_doctor.windows import (
 )
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures"
+SCAN_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[1] / "schema" / "scan-report.schema.json").read_text(
+        encoding="utf-8"
+    )
+)
 GIB = 1024 ** 3
 ADAPTER_NAME = "luid_0x00000000_0x0000D6B0_phys_0"
 
@@ -163,6 +169,8 @@ class RegressionFixtureTests(unittest.TestCase):
                     self.assertIn(expected, codes, f"{path.name}: missing {expected}")
                 for absent in fixture.get("absent_codes", []):
                     self.assertNotIn(absent, codes, f"{path.name}: unexpected {absent}")
+                schema_errors = validate(report.to_dict(), SCAN_SCHEMA)
+                self.assertEqual(schema_errors, [], f"{path.name}: {schema_errors}")
 
 
 if __name__ == "__main__":

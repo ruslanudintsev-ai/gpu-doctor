@@ -1,6 +1,6 @@
 # GPU Doctor Roadmap
 
-## v0.2 — Product maturity (current)
+## v0.2 — Product maturity (done)
 
 - [x] Shareable self-contained HTML report (`scan --html`) with `--redact`
 - [x] Offline `fit` planner for GGUF files, model directories and `--size`
@@ -11,13 +11,13 @@
 - [x] Rules catalog, regression fixtures and docs
 - [x] Release automation (sdist/wheel, Windows executable, optional PyPI trusted publishing) and docs site
 
-## v0.3 — Deeper Ollama and Windows diagnostics
+## v0.3 — Deeper Ollama and Windows diagnostics (current)
 
-- Ollama runtime: multiple loaded models pressure, context truncation detection, `keep_alive`/`max_loaded_models`, Windows registry environment overrides, optional log scan for CUDA/CPU fallback messages
-- Windows: map WDDM PIDs to process command lines, GPU reset/driver event checks
-- Generated fix scripts (`--export-env ps1|bash`) with dry-run
-- CI mode (`scan --fail-on warn`) and baseline comparison in automation
-- JSON Schema file and validation tests
+- [x] Ollama runtime: multiple loaded models pressure, context exceeding model training length, `max_loaded_models`, Windows registry environment overrides, opt-in log scan for CUDA/CPU fallback and memory errors
+- [x] Windows: WDDM PID -> process command lines (redacted with `--redact`), opt-in GPU reset/driver event checks (`--gpu-events`)
+- [x] Generated fix scripts (`--export-env powershell|bash`) with dry-run preview and `--export-path`
+- [x] CI mode (`scan --fail-on warn`) and `--fail-on-regression` with `--compare`
+- [x] JSON Schema files and validation tests (`schema/*.schema.json`)
 
 ## v1.0 — Reach and ecosystem
 
