@@ -15,6 +15,7 @@ from .gpu import (
     GpuProcess,
     NvidiaSmiError,
     query_cuda_version,
+    query_fallback_gpus,
     query_gpus,
     query_processes,
 )
@@ -123,6 +124,7 @@ class ScanReport:
                         "memory_used_mib": gpu.memory_used_mib,
                         "memory_free_mib": gpu.memory_free_mib,
                         "driver_version": gpu.driver_version,
+                        "vendor": gpu.vendor,
                     }
                     for gpu in self.gpus
                 ],
@@ -818,12 +820,16 @@ def scan(
         gpus = query_gpus(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
     except NvidiaSmiError as exc:
         gpu_error = str(exc)
+        fallback = query_fallback_gpus(runner=nvidia_smi_runner)
+        if fallback:
+            gpus = fallback
+            gpu_error = None
     processes = (
         query_processes(runner=nvidia_smi_runner, executable=nvidia_smi_executable) if gpus else []
     )
     cuda_version = (
         query_cuda_version(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
-        if gpus
+        if gpus and any(gpu.vendor == "nvidia" for gpu in gpus)
         else None
     )
 
@@ -840,6 +846,23 @@ def scan(
                 advice,
             )
         )
+    else:
+        non_nvidia = sorted({gpu.vendor for gpu in gpus if gpu.vendor != "nvidia"})
+        if non_nvidia:
+            findings.append(
+                Finding(
+                    "info",
+                    "gpu_vendor_fallback",
+                    (
+                        f"Using non-NVIDIA GPU detection for: {', '.join(non_nvidia)}; "
+                        "CUDA/nvidia-smi telemetry is unavailable."
+                    ),
+                    [
+                        "GPU memory estimates come from vendor telemetry (ROCm, macOS sysctl or Intel xpu-smi).",
+                        "Verify numbers with vendor tools if results look unexpected.",
+                    ],
+                )
+            )
 
     llama_info: Optional[LlamaCppInfo] = None
     if llama_cpp is not AUTO_LLAMA:

@@ -30,6 +30,12 @@ RULES: Tuple[Rule, ...] = (
         "nvidia-smi is missing, failed, or returned no GPU information.",
     ),
     Rule(
+        "gpu_vendor_fallback",
+        "info",
+        "gpu",
+        "A non-NVIDIA GPU was detected through ROCm, macOS sysctl or Intel xpu-smi telemetry.",
+    ),
+    Rule(
         "ollama_unreachable",
         "warn",
         "ollama",

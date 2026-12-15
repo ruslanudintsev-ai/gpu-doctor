@@ -637,6 +637,30 @@ class OpenAICompatRuntimeTests(NoWddmMixin, unittest.TestCase):
         self.assertIn("generic_process_vram", finding_codes(report))
 
 
+    def test_non_nvidia_fallback_detection(self) -> None:
+        def runner(args, **kwargs):
+            if "nvidia-smi" in str(args[0]):
+                raise FileNotFoundError("nvidia-smi")
+            if "rocm-smi" in str(args[0]):
+                if "--showmeminfo" in args:
+                    return completed(
+                        "device,VRAM Total Memory (B),VRAM Total Used Memory (B)\n"
+                        "card0,17179869184,4294967296\n"
+                    )
+                if "--showproductname" in args:
+                    return completed("Card series: Radeon RX 7900 XTX\n")
+            return completed(returncode=1)
+
+        client = FakeClient(error="connection refused")
+        report = scan(client, nvidia_smi_runner=runner, environment={})
+        self.assertEqual(len(report.gpus), 1)
+        self.assertEqual(report.gpus[0].vendor, "amd")
+        codes = finding_codes(report)
+        self.assertIn("gpu_vendor_fallback", codes)
+        self.assertNotIn("gpu_not_found", codes)
+        self.assertEqual(report.to_dict()["gpu"]["devices"][0]["vendor"], "amd")
+
+
 class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):
     def test_llama_cpp_info_and_slots_are_reported(self) -> None:
         client = FakeClient(error="connection refused")

@@ -34,7 +34,8 @@
               "memory_total_mib": {"type": "number"},
               "memory_used_mib": {"type": "number"},
               "memory_free_mib": {"type": "number"},
-              "driver_version": {"type": ["string", "null"]}
+              "driver_version": {"type": ["string", "null"]},
+              "vendor": {"type": "string"}
             }
           }
         },
