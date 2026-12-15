@@ -1,0 +1,19 @@
+{
+  "name": "llama.cpp server with parallel slots and oversized model",
+  "gpu_csv": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n",
+  "ollama_error": "connection refused",
+  "llama_cpp": {
+    "host": "http://127.0.0.1:8080",
+    "model_alias": "big-model",
+    "n_ctx": 8192,
+    "total_slots": 2,
+    "build_info": "b4500",
+    "model_size_bytes": 8589934592
+  },
+  "expected_codes": [
+    "llama_cpp_ready",
+    "llama_cpp_slots",
+    "llama_cpp_model_larger_than_vram"
+  ],
+  "absent_codes": ["context_fits"]
+}

@@ -16,8 +16,10 @@ from .report import (
     format_benchmark,
     format_llama_cpp_tune,
     format_report,
+    format_rules,
     format_tune,
 )
+from .rules import all_rules
 from .tune import apply_tune, tune, tune_llama_cpp
 
 
@@ -139,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Name for the derived model when --apply is used (default: <model>-ctx<N>)",
     )
     tune_parser.add_argument("--json", action="store_true", help="Print JSON result")
+
+    rules_parser = subparsers.add_parser(
+        "rules",
+        help="List diagnostic finding codes, severities and meanings.",
+    )
+    rules_parser.add_argument("--json", action="store_true", help="Print JSON rules")
     return parser
 
 
@@ -280,6 +288,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 print(format_tune(result))
             return 0 if result.model is not None else 1
+
+        if args.command == "rules":
+            rules = all_rules()
+            if args.json:
+                print(
+                    json.dumps(
+                        {"rules": [rule.to_dict() for rule in rules]},
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+            else:
+                print(format_rules(rules))
+            return 0
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

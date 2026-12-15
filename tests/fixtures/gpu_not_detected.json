@@ -1,0 +1,7 @@
+{
+  "name": "CUDA/GPU detection failure on Windows (#18581 style)",
+  "gpu_missing": true,
+  "ollama_error": "connection refused",
+  "expected_codes": ["gpu_not_found", "ollama_unreachable"],
+  "absent_codes": ["model_fully_on_gpu", "context_fits"]
+}

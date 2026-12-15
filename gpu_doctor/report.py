@@ -6,6 +6,7 @@ from typing import List
 
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
+from .rules import Rule
 from .tune import LlamaCppTuneResult, TuneResult
 
 SEVERITY_LABELS = {
@@ -200,6 +201,15 @@ def format_tune(result: TuneResult) -> str:
         lines.append("Notes:")
         for note in result.notes:
             lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def format_rules(rules: List[Rule]) -> str:
+    lines: List[str] = ["GPU Doctor Rules", "================"]
+    for rule in rules:
+        lines.append(
+            f"[{rule.severity.upper()}] {rule.code} ({rule.category}): {rule.summary}"
+        )
     return "\n".join(lines)
 
 

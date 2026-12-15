@@ -1,0 +1,24 @@
+{
+  "name": "Ollama partial CPU offload with large context (#19996 style)",
+  "gpu_csv": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n",
+  "installed": [
+    {"name": "qwen2.5:9b", "size_bytes": 6442450944}
+  ],
+  "running": [
+    {
+      "name": "qwen2.5:9b",
+      "size_bytes": 6442450944,
+      "size_vram_bytes": 3221225472,
+      "context_length": 16384
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "expected_codes": ["partial_cpu_offload", "context_pressure"],
+  "absent_codes": ["model_fully_on_gpu", "context_fits"]
+}
