@@ -6,6 +6,7 @@ from typing import List
 
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
+from .fit import FitCollection, FitResult
 from .rules import Rule
 from .tune import LlamaCppTuneResult, TuneResult
 
@@ -208,6 +209,80 @@ def format_tune(result: TuneResult) -> str:
     if result.notes:
         lines.append("Notes:")
         for note in result.notes:
+            lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def format_fit(result: FitResult) -> str:
+    lines: List[str] = ["GPU Doctor Fit", "=============="]
+    lines.append(f"Model: {result.model_name}")
+    if result.weights_gib is not None:
+        lines.append(f"Weights: {result.weights_gib:.2f} GiB")
+    if result.free_vram_gib is not None:
+        lines.append(f"Free VRAM: {result.free_vram_gib:.2f} GiB")
+    if result.fits_vram is not None:
+        lines.append(f"Weights fit VRAM: {'yes' if result.fits_vram else 'no'}")
+    if result.kv_per_1k_tokens_gib is not None:
+        lines.append(
+            f"KV cache (f16) per 1k tokens: {result.kv_per_1k_tokens_gib:.3f} GiB"
+        )
+    if result.candidates:
+        lines.append("")
+        lines.append(f"{'ctx_size':>8}  {'KV f16':>10}  {'est total':>10}  {'fits':>5}")
+        for candidate in result.candidates:
+            kv = (
+                f"{candidate.kv_cache_gib:.2f} GiB"
+                if candidate.kv_cache_gib is not None
+                else "unknown"
+            )
+            total = (
+                f"{candidate.estimated_total_gib:.2f} GiB"
+                if candidate.estimated_total_gib is not None
+                else "unknown"
+            )
+            fits = "yes" if candidate.fits_vram is True else "no" if candidate.fits_vram is False else "?"
+            lines.append(
+                f"{candidate.ctx_size:>8}  {kv:>10}  {total:>10}  {fits:>5}"
+            )
+    if result.recommended_ctx_size is not None:
+        lines.append(f"Recommended ctx_size: {result.recommended_ctx_size}")
+    else:
+        lines.append("Recommended ctx_size: none")
+    if result.notes:
+        lines.append("Notes:")
+        for note in result.notes:
+            lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def format_fit_collection(collection: FitCollection) -> str:
+    if len(collection.results) == 1 and not collection.notes:
+        return format_fit(collection.results[0])
+    lines: List[str] = ["GPU Doctor Fit", "=============="]
+    if collection.free_vram_gib is not None:
+        lines.append(f"Free VRAM: {collection.free_vram_gib:.2f} GiB")
+    if collection.results:
+        lines.append("")
+        lines.append(f"{'Model':<36}  {'Weights':>9}  {'Rec ctx':>8}  {'Total@rec':>10}  {'Fits':>4}")
+        for result in collection.results:
+            weights = f"{result.weights_gib:.2f} GiB" if result.weights_gib is not None else "-"
+            rec = str(result.recommended_ctx_size) if result.recommended_ctx_size is not None else "none"
+            total_at_rec = "-"
+            if result.recommended_ctx_size is not None:
+                for candidate in result.candidates:
+                    if candidate.ctx_size == result.recommended_ctx_size and candidate.estimated_total_gib is not None:
+                        total_at_rec = f"{candidate.estimated_total_gib:.2f} GiB"
+                        break
+            fits = "yes" if result.fits_vram is True else "no" if result.fits_vram is False else "?"
+            name = result.model_name
+            if len(name) > 36:
+                name = name[:33] + "..."
+            lines.append(
+                f"{name:<36}  {weights:>9}  {rec:>8}  {total_at_rec:>10}  {fits:>4}"
+            )
+    if collection.notes:
+        lines.append("Notes:")
+        for note in collection.notes:
             lines.append(f"  - {note}")
     return "\n".join(lines)
 

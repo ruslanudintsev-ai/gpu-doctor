@@ -13,11 +13,13 @@ from .benchmark import run_benchmark, run_llama_cpp_benchmark
 from .completion import SHELLS, build_completion, detect_shell
 from .config import ConfigError, load_config
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
+from .fit import collect_fit, parse_size
 from .html_report import render_html_report
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
 from .report import (
     format_benchmark,
+    format_fit_collection,
     format_llama_cpp_tune,
     format_report,
     format_rules,
@@ -272,6 +274,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rules_parser.add_argument("--json", action="store_true", help="Print JSON rules")
 
+    fit_parser = subparsers.add_parser(
+        "fit",
+        help="Estimate context sizes and VRAM fit for GGUF models.",
+    )
+    fit_parser.add_argument(
+        "model",
+        nargs="?",
+        default=None,
+        help="Path to a .gguf file or a directory of .gguf files",
+    )
+    fit_parser.add_argument(
+        "--size",
+        default=None,
+        help="Model size when no GGUF file is available, for example 4.5GiB",
+    )
+    fit_parser.add_argument(
+        "--contexts",
+        default=None,
+        help="Comma-separated context sizes to evaluate (default: config or 2048,4096,8192,16384)",
+    )
+    fit_parser.add_argument(
+        "--nvidia-smi", default=None, help="Path to nvidia-smi (default: config or PATH)"
+    )
+    fit_parser.add_argument("--json", action="store_true", help="Print JSON result")
+
     completion_parser = subparsers.add_parser(
         "completion",
         help="Print a shell completion script.",
@@ -475,6 +502,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 print(format_rules(rules))
             return 0
+
+        if args.command == "fit":
+            if (args.model is None) == (args.size is None):
+                print(
+                    "Error: provide either a model path or --size (not both).",
+                    file=sys.stderr,
+                )
+                return 2
+            contexts = _resolve_contexts(args.contexts, config)
+            nvidia_smi = _resolve_nvidia_smi(args.nvidia_smi, config)
+            size_bytes = parse_size(args.size) if args.size is not None else None
+            collection = collect_fit(
+                path=args.model,
+                size_bytes=size_bytes,
+                contexts=contexts,
+                nvidia_smi_executable=nvidia_smi,
+            )
+            if args.json:
+                print(json.dumps(collection.to_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(format_fit_collection(collection))
+            return 0 if collection.results else 1
 
         if args.command == "completion":
             shell = args.shell or detect_shell()

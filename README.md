@@ -34,6 +34,9 @@ gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
 gpu-doctor tune --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor tune --model llama3.2:3b --apply
 gpu-doctor tune --backend llama-cpp --host http://127.0.0.1:8080
+gpu-doctor fit path/to/model.gguf
+gpu-doctor fit path/to/models-directory
+gpu-doctor fit --size 4.5GiB
 gpu-doctor scan --llama-host http://127.0.0.1:8080
 gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 64
 gpu-doctor rules
@@ -46,6 +49,8 @@ gpu-doctor completion --shell bash
 llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server, adds benchmark-driven guidance (healthy current flags vs slow despite fitting) and prints a suggested `llama-server` restart command.
 
 Diagnostic finding codes are documented in [docs/RULES.md](docs/RULES.md) and exported machine-readably via `gpu-doctor rules --json`. Regression fixtures in `tests/fixtures/` replay representative reported-issue scenarios.
+
+`fit` estimates VRAM requirements offline: pass a local `.gguf` file (or a directory of `.gguf` files) to get KV-cache estimates per candidate context and the largest context that fits effective free VRAM; pass `--size 4.5GiB` when only the model size is known. It uses the same GGUF metadata reader as `tune --backend llama-cpp`.
 
 `tune` estimates KV-cache memory for each candidate context, skips candidates that do not fit free VRAM, benchmarks the rest with `/api/generate` and recommends the largest context whose speed stays within 10% of the fastest measured one.
 
