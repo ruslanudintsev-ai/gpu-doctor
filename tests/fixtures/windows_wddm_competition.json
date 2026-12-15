@@ -1,0 +1,38 @@
+{
+  "name": "Windows WDDM desktop VRAM and process competition",
+  "gpu_csv": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 3221225472}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 3221225472,
+      "size_vram_bytes": 3221225472,
+      "context_length": 4096
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "wddm": {
+    "dedicated_gib": 2.0,
+    "shared_gib": 1.5,
+    "processes": [
+      {"pid": 100, "name": "ollama", "dedicated_gib": 0.8, "shared_gib": 0.1},
+      {"pid": 200, "name": "chrome", "dedicated_gib": 0.75, "shared_gib": 0.3}
+    ]
+  },
+  "expected_codes": [
+    "wddm_desktop_usage",
+    "wddm_shared_memory",
+    "ollama_vram_process",
+    "gpu_process_competition",
+    "context_pressure"
+  ],
+  "absent_codes": ["context_fits"]
+}
