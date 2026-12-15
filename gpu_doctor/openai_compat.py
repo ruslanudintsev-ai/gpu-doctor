@@ -156,7 +156,9 @@ class OpenAICompatClient:
         if kind == "lmstudio":
             try:
                 return self._lmstudio_models()
-            except OpenAICompatError:
+            except OpenAICompatError as exc:
+                if "returned HTTP" not in str(exc):
+                    raise
                 return self._v1_models()
         return self._v1_models()
 

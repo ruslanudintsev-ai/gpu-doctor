@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
@@ -843,26 +844,69 @@ def scan(
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
     env_overrides = inspect_environment() if environment is None else dict(environment)
-    wddm = query_wddm_memory() if wddm_memory is AUTO_WDDM else wddm_memory
 
-    gpus: List[GpuInfo] = []
-    gpu_error: Optional[str] = None
-    try:
-        gpus = query_gpus(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
-    except NvidiaSmiError as exc:
-        gpu_error = str(exc)
-        fallback = query_fallback_gpus(runner=nvidia_smi_runner)
-        if fallback:
-            gpus = fallback
-            gpu_error = None
-    processes = (
-        query_processes(runner=nvidia_smi_runner, executable=nvidia_smi_executable) if gpus else []
-    )
-    cuda_version = (
-        query_cuda_version(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
-        if gpus and any(gpu.vendor == "nvidia" for gpu in gpus)
-        else None
-    )
+    def _fetch_gpu() -> tuple:
+        gpus_local: List[GpuInfo] = []
+        gpu_error_local: Optional[str] = None
+        try:
+            gpus_local = query_gpus(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+        except NvidiaSmiError as exc:
+            gpu_error_local = str(exc)
+            fallback = query_fallback_gpus(runner=nvidia_smi_runner)
+            if fallback:
+                gpus_local = fallback
+                gpu_error_local = None
+        processes_local = (
+            query_processes(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+            if gpus_local
+            else []
+        )
+        cuda_local = (
+            query_cuda_version(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+            if gpus_local and any(gpu.vendor == "nvidia" for gpu in gpus_local)
+            else None
+        )
+        return gpus_local, gpu_error_local, processes_local, cuda_local
+
+    def _fetch_wddm() -> Optional[WddmMemoryInfo]:
+        return query_wddm_memory() if wddm_memory is AUTO_WDDM else wddm_memory
+
+    def _fetch_llama() -> Optional[LlamaCppInfo]:
+        return llama_cpp if llama_cpp is not AUTO_LLAMA else probe_llama_cpp(llama_host)
+
+    def _fetch_lmstudio() -> Optional[OpenAICompatInfo]:
+        return (
+            lmstudio
+            if lmstudio is not AUTO_LMSTUDIO
+            else probe_openai_compat("lmstudio", lmstudio_host)
+        )
+
+    def _fetch_vllm() -> Optional[OpenAICompatInfo]:
+        return (
+            vllm
+            if vllm is not AUTO_VLLM
+            else probe_openai_compat("vllm", vllm_host)
+        )
+
+    def _fetch_ollama() -> tuple:
+        try:
+            return client.version(), client.list_models(), client.running_models(), None
+        except OllamaError as exc:
+            return None, [], [], str(exc)
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        gpu_future = executor.submit(_fetch_gpu)
+        wddm_future = executor.submit(_fetch_wddm)
+        llama_future = executor.submit(_fetch_llama)
+        lmstudio_future = executor.submit(_fetch_lmstudio)
+        vllm_future = executor.submit(_fetch_vllm)
+        ollama_future = executor.submit(_fetch_ollama)
+        gpus, gpu_error, processes, cuda_version = gpu_future.result()
+        wddm = wddm_future.result()
+        llama_info = llama_future.result()
+        lmstudio_info = lmstudio_future.result()
+        vllm_info = vllm_future.result()
+        ollama_version, installed, running, ollama_error = ollama_future.result()
 
     findings: List[Finding] = []
     if not gpus:
@@ -895,11 +939,6 @@ def scan(
                 )
             )
 
-    llama_info: Optional[LlamaCppInfo] = None
-    if llama_cpp is not AUTO_LLAMA:
-        llama_info = llama_cpp
-    else:
-        llama_info = probe_llama_cpp(llama_host)
     if llama_host is not None and llama_info is None:
         findings.append(
             Finding(
@@ -910,11 +949,6 @@ def scan(
             )
         )
 
-    lmstudio_info: Optional[OpenAICompatInfo] = None
-    if lmstudio is not AUTO_LMSTUDIO:
-        lmstudio_info = lmstudio
-    else:
-        lmstudio_info = probe_openai_compat("lmstudio", lmstudio_host)
     if lmstudio_host is not None and lmstudio_info is None:
         findings.append(
             Finding(
@@ -924,11 +958,6 @@ def scan(
                 ["Start the LM Studio local server or pass the correct `--lmstudio-host` URL."],
             )
         )
-    vllm_info: Optional[OpenAICompatInfo] = None
-    if vllm is not AUTO_VLLM:
-        vllm_info = vllm
-    else:
-        vllm_info = probe_openai_compat("vllm", vllm_host)
     if vllm_host is not None and vllm_info is None:
         findings.append(
             Finding(
@@ -939,21 +968,12 @@ def scan(
             )
         )
 
-    ollama_version: Optional[str] = None
-    ollama_error: Optional[str] = None
-    installed: List[OllamaModel] = []
-    running: List[RunningModel] = []
-    try:
-        ollama_version = client.version()
-        installed = client.list_models()
-        running = client.running_models()
-    except OllamaError as exc:
-        ollama_error = str(exc)
+    if ollama_error is not None:
         findings.append(
             Finding(
                 "warn",
                 "ollama_unreachable",
-                f"Ollama API is not reachable: {exc}",
+                f"Ollama API is not reachable: {ollama_error}",
                 [
                     "Start Ollama (`ollama serve` or the desktop app) and rerun the scan.",
                     "Use `--host` if Ollama listens on a different address.",
