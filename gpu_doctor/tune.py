@@ -6,13 +6,14 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from .benchmark import BenchmarkResult, run_benchmark, run_llama_cpp_benchmark
-from .diagnose import AUTO_WDDM, DEFAULT_CONTEXTS, models_match, scan
+from .diagnose import AUTO_WDDM, DEFAULT_CONTEXTS, diagnose_speed, models_match, scan
 from .gguf import GgufError, read_gguf_metadata
 from .gpu import NvidiaSmiError, query_gpus
 from .kv import estimate_kv_cache
-from .llama_cpp import LlamaCppClient, LlamaCppError
+from .llama_cpp import LlamaCppClient, LlamaCppError, LlamaCppInfo
 from .ollama import OllamaClient, OllamaError
 from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
 
@@ -278,6 +279,7 @@ class LlamaCppTuneResult:
     recommended_parallel: Optional[int] = None
     current_fits_vram: Optional[bool] = None
     benchmark: Optional[BenchmarkResult] = None
+    suggested_command: Optional[str] = None
     notes: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -302,8 +304,33 @@ class LlamaCppTuneResult:
             "recommended_parallel": self.recommended_parallel,
             "current_fits_vram": self.current_fits_vram,
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
+            "suggested_command": self.suggested_command,
             "notes": list(self.notes),
         }
+
+
+def build_llama_restart_command(
+    info: LlamaCppInfo,
+    recommended_ctx_size: Optional[int],
+    recommended_parallel: Optional[int],
+) -> Optional[str]:
+    """Build a copy-pasteable llama-server restart command when guidance exists."""
+    if recommended_ctx_size is None and recommended_parallel is None:
+        return None
+    parts = ["llama-server"]
+    if info.model_path:
+        path = info.model_path
+        parts.extend(["-m", f'"{path}"' if " " in path else path])
+    if recommended_ctx_size is not None:
+        parts.extend(["--ctx-size", str(int(recommended_ctx_size))])
+    if recommended_parallel is not None:
+        parts.extend(["--parallel", str(int(recommended_parallel))])
+    parsed = urlparse(info.host if "://" in info.host else f"http://{info.host}")
+    if parsed.hostname:
+        parts.extend(["--host", parsed.hostname])
+    if parsed.port:
+        parts.extend(["--port", str(parsed.port)])
+    return " ".join(parts)
 
 
 def tune_llama_cpp(
@@ -423,6 +450,26 @@ def tune_llama_cpp(
             raise
         notes.append(f"Benchmark failed: {exc}")
 
+    speed = benchmark.tokens_per_second if benchmark is not None else None
+    if current_fits is True and total_slots == 1 and speed is not None:
+        assessment = diagnose_speed(speed, fully_on_gpu=True)
+        if assessment.severity == "ok":
+            notes.append(
+                f"Benchmark measured {speed:.1f} tok/s and current settings fit VRAM; "
+                "current flags are reasonable."
+            )
+        else:
+            notes.append(
+                f"Benchmark measured {speed:.1f} tok/s despite fitting VRAM; "
+                "check competing GPU apps or model quantization."
+            )
+
+    suggested_command = build_llama_restart_command(
+        info, recommended_ctx_size, recommended_parallel
+    )
+    if suggested_command:
+        notes.append("Keep your other llama-server flags (such as `-ngl`) when restarting.")
+
     return LlamaCppTuneResult(
         host=info.host,
         model=info.display_name,
@@ -436,5 +483,6 @@ def tune_llama_cpp(
         recommended_parallel=recommended_parallel,
         current_fits_vram=current_fits,
         benchmark=benchmark,
+        suggested_command=suggested_command,
         notes=notes,
     )

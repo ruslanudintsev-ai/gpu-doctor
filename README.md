@@ -41,7 +41,7 @@ gpu-doctor completion --shell bash
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement.
 
-llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server.
+llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server, adds benchmark-driven guidance (healthy current flags vs slow despite fitting) and prints a suggested `llama-server` restart command.
 
 Diagnostic finding codes are documented in [docs/RULES.md](docs/RULES.md) and exported machine-readably via `gpu-doctor rules --json`. Regression fixtures in `tests/fixtures/` replay representative reported-issue scenarios.
 
@@ -141,7 +141,6 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 
 ## Roadmap
 
-- Benchmark-driven llama.cpp guidance with restart helpers.
 - More regression fixtures as new issues are reported.
 
 ## Development

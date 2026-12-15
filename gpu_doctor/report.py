@@ -270,6 +270,9 @@ def format_llama_cpp_tune(result: LlamaCppTuneResult) -> str:
     elif result.current_fits_vram is False:
         lines.append("Current settings may exceed the estimated free VRAM.")
 
+    if result.suggested_command:
+        lines.append(f"Suggested restart: {result.suggested_command}")
+
     if result.notes:
         lines.append("Notes:")
         for note in result.notes:
