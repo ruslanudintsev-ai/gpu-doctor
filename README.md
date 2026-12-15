@@ -139,9 +139,9 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 - Ollama supports scan/benchmark/tune (including `--apply`); llama.cpp server supports scan metadata, benchmarking and context-size guidance via `tune --backend llama-cpp`.
 - Recommendations are heuristics, not guarantees. Treat them as a starting point for benchmarking.
 
-## Roadmap
+## Status
 
-- More regression fixtures as new issues are reported.
+The initial roadmap is complete: GPU/Ollama/llama.cpp scanning, benchmarking, `tune` for both runtimes (including `--apply` for Ollama), Windows WDDM telemetry and process attribution, JSON config, shell completion, a documented rules catalog and replayable regression fixtures.
 
 ## Development
 

@@ -1,0 +1,24 @@
+{
+  "name": "Healthy fully GPU-resident Ollama model",
+  "gpu_csv": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 4096
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "expected_codes": ["model_fully_on_gpu", "context_fits"],
+  "absent_codes": ["partial_cpu_offload", "context_pressure", "no_model_loaded"]
+}

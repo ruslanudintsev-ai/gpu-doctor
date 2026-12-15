@@ -1,0 +1,17 @@
+{
+  "name": "Ollama model metadata inspection failure",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 4096
+    }
+  ],
+  "show_error": "model not found",
+  "expected_codes": ["model_fully_on_gpu", "model_inspection_failed"],
+  "absent_codes": ["context_fits", "context_pressure"]
+}

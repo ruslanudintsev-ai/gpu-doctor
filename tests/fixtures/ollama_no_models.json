@@ -1,0 +1,8 @@
+{
+  "name": "Ollama running without installed models",
+  "ollama_error": null,
+  "installed": [],
+  "running": [],
+  "expected_codes": ["no_models"],
+  "absent_codes": ["no_model_loaded", "model_fully_on_gpu"]
+}

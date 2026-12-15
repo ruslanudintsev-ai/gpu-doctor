@@ -1,0 +1,7 @@
+{
+  "name": "Explicit llama.cpp host is unreachable",
+  "ollama_error": "connection refused",
+  "llama_host": "http://127.0.0.1:9999",
+  "expected_codes": ["llama_cpp_unreachable"],
+  "absent_codes": ["llama_cpp_ready"]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "Benchmark response without token timing",
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 4096
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "benchmark": true,
+  "generate_response": {"eval_count": 0, "eval_duration": 0},
+  "expected_codes": ["speed_unknown"],
+  "absent_codes": ["speed_ok", "benchmark_failed"]
+}
