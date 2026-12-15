@@ -63,7 +63,7 @@ class OpenAICompatInfoTests(unittest.TestCase):
     def test_lmstudio_falls_back_to_v1_models(self) -> None:
         client = StubOpenAIClient(
             {
-                "/api/v0/models": OpenAICompatError("not available"),
+                "/api/v0/models": OpenAICompatError("Runtime returned HTTP 404 for /api/v0/models"),
                 "/v1/models": {"data": [{"id": "model-a"}]},
             }
         )
@@ -71,6 +71,17 @@ class OpenAICompatInfoTests(unittest.TestCase):
         self.assertIsNone(info.loaded_model)
         self.assertEqual(info.display_model(), "model-a")
         self.assertEqual([path for path, _ in client.calls], ["/api/v0/models", "/v1/models"])
+
+    def test_lmstudio_network_error_does_not_fallback(self) -> None:
+        client = StubOpenAIClient(
+            {
+                "/api/v0/models": OpenAICompatError("Cannot reach runtime: connection refused"),
+                "/v1/models": {"data": [{"id": "model-a"}]},
+            }
+        )
+        with self.assertRaises(OpenAICompatError):
+            client.info("lmstudio")
+        self.assertEqual([path for path, _ in client.calls], ["/api/v0/models"])
 
     def test_vllm_metadata(self) -> None:
         client = StubOpenAIClient(
