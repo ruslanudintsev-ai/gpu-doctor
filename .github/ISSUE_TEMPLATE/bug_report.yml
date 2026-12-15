@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a problem with GPU Doctor
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Run `gpu-doctor scan --html report.html --redact` and attach the report
+        (or JSON output). `--redact` hides hosts, paths, env values and process names.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you run and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: GPU Doctor output or report
+      description: Paste relevant output or attach the redacted HTML/JSON report.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: GPU Doctor version
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and GPU/driver
+      placeholder: "Windows 11, RTX 3060 Laptop 6GB, driver 621.47"
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime
+      placeholder: "Ollama 0.40.21 / llama.cpp build / none"
