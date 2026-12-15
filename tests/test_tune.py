@@ -110,7 +110,14 @@ def model_client(
     )
 
 
-class TuneTests(unittest.TestCase):
+class NoWddmMixin:
+    def setUp(self) -> None:
+        patcher = mock.patch("gpu_doctor.diagnose.query_wddm_memory", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class TuneTests(NoWddmMixin, unittest.TestCase):
     def test_recommends_largest_context_within_ten_percent(self) -> None:
         client = model_client(speeds={2048: 30.0, 4096: 29.0, 8192: 20.0})
         result = tune(
@@ -171,7 +178,7 @@ class TuneTests(unittest.TestCase):
             tune(BrokenClient(), contexts=[2048], nvidia_smi_runner=fake_nvidia_smi())
 
 
-class TuneFormattingTests(unittest.TestCase):
+class TuneFormattingTests(NoWddmMixin, unittest.TestCase):
     def test_format_tune_table(self) -> None:
         client = model_client(speeds={2048: 30.0, 4096: 29.0, 8192: 20.0})
         result = tune(client, contexts=[2048, 4096, 8192], nvidia_smi_runner=fake_nvidia_smi())

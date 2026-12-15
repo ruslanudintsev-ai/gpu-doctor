@@ -82,21 +82,23 @@ Findings:
 ## How it works
 
 - **GPU**: `nvidia-smi --query-gpu=...`, `--query-compute-apps=...` and the driver's CUDA version from the `nvidia-smi` header.
+- **Windows (WDDM)**: GPU adapter and per-process dedicated/shared memory from Windows performance counters (`Win32_PerfFormattedData_GPUPerformanceCounters_*`). On Windows, `nvidia-smi` often reports 0 used while the desktop, browsers and DWM still occupy VRAM; `scan` and `tune` use the WDDM dedicated usage to estimate effective free VRAM.
 - **Ollama**: `/api/version`, `/api/tags`, `/api/ps`, `/api/show` and `/api/generate` for benchmarking.
 - **Environment**: relevant `OLLAMA_*` and `CUDA_VISIBLE_DEVICES` overrides from the current environment.
 - **KV cache**: estimated from GGUF metadata exposed by `/api/show` (`block_count`, `attention.head_count_kv`, `attention.key_length` / `embedding_length`, `attention.value_length`) for `f16` and `q8_0`. Estimates are approximate: runtime overhead, graph buffers and other GPU processes are not included.
 
 ## Limitations
 
-- NVIDIA GPUs only for now (no AMD/Apple detection yet).
+- NVIDIA GPUs only for now (no AMD/Intel/Apple detection yet).
+- WDDM memory telemetry is Windows-only and depends on the standard GPU performance counter classes.
 - Ollama only for runtime inspection (llama.cpp server support is on the roadmap).
 - Recommendations are heuristics, not guarantees. Treat them as a starting point for benchmarking.
 
 ## Roadmap
 
 - Optional `tune --apply` to persist recommendations via a Modelfile or environment template.
-- Windows-specific checks: WDDM shared memory and desktop VRAM usage.
 - llama.cpp server support and on-disk `.env`/registry inspection.
+- Per-process Ollama VRAM attribution and warnings when another app dominates the GPU.
 - Machine-readable rules and regression fixtures for reported issues.
 
 ## Development
