@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import unittest
+from unittest import mock
+
+from gpu_doctor.benchmark import BenchmarkResult
+from gpu_doctor.cli import main, parse_contexts
+from gpu_doctor.diagnose import ScanReport
+from gpu_doctor.ollama import OllamaModel, RunningModel
+
+
+class ContextParsingTests(unittest.TestCase):
+    def test_parse_and_deduplicate(self) -> None:
+        self.assertEqual(parse_contexts("4096, 2048,4096"), [2048, 4096])
+
+    def test_invalid_context(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_contexts("abc")
+        with self.assertRaises(ValueError):
+            parse_contexts("0")
+        with self.assertRaises(ValueError):
+            parse_contexts("")
+
+
+class CliTests(unittest.TestCase):
+    def dummy_report(self) -> ScanReport:
+        return ScanReport(
+            gpus=[],
+            processes=[],
+            gpu_error="nvidia-smi not found",
+            ollama_host="http://127.0.0.1:11434",
+            ollama_version=None,
+            ollama_error="connection refused",
+            running=[],
+            installed=[],
+            selected_model=None,
+            model_info=None,
+            kv_estimates={},
+            findings=[],
+        )
+
+    def test_scan_json_output(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()):
+            with contextlib.redirect_stdout(out):
+                code = main(["scan", "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertFalse(payload["gpu"]["detected"])
+
+    def test_scan_text_output(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()):
+            with contextlib.redirect_stdout(out):
+                code = main(["scan"])
+        self.assertEqual(code, 0)
+        self.assertIn("GPU Doctor Report", out.getvalue())
+
+    def test_invalid_contexts_returns_error_code(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["scan", "--contexts", "nope"])
+        self.assertEqual(code, 2)
+        self.assertIn("Invalid context size", err.getvalue())
+
+    def test_benchmark_runs_for_each_context(self) -> None:
+        result = BenchmarkResult(
+            model="llama3.2:3b",
+            num_ctx=4096,
+            generated_tokens=64,
+            eval_duration_s=2.0,
+            wall_time_s=2.5,
+            tokens_per_second=32.0,
+        )
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.OllamaClient") as client_cls, mock.patch(
+            "gpu_doctor.cli.resolve_model", return_value="llama3.2:3b"
+        ), mock.patch("gpu_doctor.cli.run_benchmark", return_value=result) as bench:
+            client_cls.return_value = mock.Mock()
+            with contextlib.redirect_stdout(out):
+                code = main(["benchmark", "--contexts", "2048,4096", "--tokens", "32"])
+        self.assertEqual(code, 0)
+        self.assertEqual(bench.call_count, 2)
+        self.assertIn("32.0 tok/s", out.getvalue())
+
+    def test_benchmark_without_models(self) -> None:
+        err = io.StringIO()
+        with mock.patch("gpu_doctor.cli.OllamaClient") as client_cls, mock.patch(
+            "gpu_doctor.cli.resolve_model", return_value=None
+        ):
+            client_cls.return_value = mock.Mock()
+            with contextlib.redirect_stderr(err):
+                code = main(["benchmark"])
+        self.assertEqual(code, 1)
+        self.assertIn("no model found", err.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

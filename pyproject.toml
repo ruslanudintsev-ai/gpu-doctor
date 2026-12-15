@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-doctor"
+version = "0.1.0"
+description = "Diagnose slow local LLM inference and VRAM bottlenecks on Windows and Linux."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "Ruslan Udintsev" }]
+keywords = ["gpu", "llm", "vram", "ollama", "cuda", "diagnostics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Topic :: System :: Hardware",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.scripts]
+gpu-doctor = "gpu_doctor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gpu_doctor*"]

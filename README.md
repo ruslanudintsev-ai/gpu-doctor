@@ -2,15 +2,82 @@
 
 [![CI](https://github.com/ruslanudintsev-ai/gpu-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/ruslanudintsev-ai/gpu-doctor/actions/workflows/ci.yml)
 
-Diagnose slow local LLM inference and VRAM bottlenecks on Windows.
+Diagnose slow local LLM inference and VRAM bottlenecks on Windows (and Linux).
+
+GPU Doctor inspects the GPU through `nvidia-smi`, talks to the local Ollama API, detects partial CPU offload, estimates KV-cache memory from GGUF model metadata and recommends concrete settings such as context size and KV-cache quantization.
 
 ## Why
 
-Ollama or another local runtime often runs far slower than expected, and it is unclear whether drivers, CUDA, context size or VRAM are to blame. GPU Doctor inspects the GPU, VRAM, CUDA and runtime configuration, detects partial CPU offload, benchmarks tokens per second and suggests concrete settings (context size, KV cache quantization, offload).
+You install Ollama, pull a model, and it generates 2–3 tokens per second instead of the expected 30. It is rarely obvious whether the driver, CUDA, context size, quantization or VRAM shortage is to blame. GPU Doctor collects the facts and points at the most likely cause.
 
-## Status
+## Install
 
-Early-stage scaffold. The roadmap, API and implementation are being shaped in public.
+```bash
+git clone https://github.com/ruslanudintsev-ai/gpu-doctor.git
+cd gpu-doctor
+python -m pip install -e .
+```
+
+No third-party Python dependencies; requires Python 3.9+.
+
+## Usage
+
+```bash
+gpu-doctor scan
+gpu-doctor scan --json
+gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
+gpu-doctor benchmark --model llama3.2:3b --tokens 64
+gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
+```
+
+Example `scan` output:
+
+```text
+GPU Doctor Report
+=================
+GPU: NVIDIA GeForce RTX 3060 Laptop GPU (6.0 GiB VRAM, 5.9 GiB free, 0.0 GiB used)
+Driver: 621.47
+Ollama: 0.40.21 at http://127.0.0.1:11434
+Running models:
+  qwen2.5:9b: 6.00 GiB, 50% on GPU, 50% on CPU, context 16384
+Selected model: qwen2.5:9b
+KV cache estimates (f16):
+  num_ctx=2048: 0.12 GiB
+  num_ctx=4096: 0.25 GiB
+  num_ctx=8192: 0.50 GiB
+  num_ctx=16384: 1.00 GiB
+Findings:
+[WARN] partial_cpu_offload: Partial CPU offload detected for qwen2.5:9b: 50% of 6.00 GiB is on the GPU (3.00 GiB in system RAM) at context 16384.
+    - Reduce context size: `OLLAMA_CONTEXT_LENGTH=4096` (or `options.num_ctx=4096`).
+    - Enable KV-cache quantization: `OLLAMA_KV_CACHE_TYPE=q8_0` (about half the KV memory).
+    - Keep one request at a time: `OLLAMA_NUM_PARALLEL=1`.
+    - Use a smaller quantization/model or close other GPU applications.
+```
+
+## How it works
+
+- **GPU**: `nvidia-smi --query-gpu=...` and `--query-compute-apps=...`.
+- **Ollama**: `/api/version`, `/api/tags`, `/api/ps`, `/api/show` and `/api/generate` for benchmarking.
+- **KV cache**: estimated from GGUF metadata exposed by `/api/show` (`block_count`, `attention.head_count_kv`, `attention.key_length` / `embedding_length`, `attention.value_length`) for `f16` and `q8_0`. Estimates are approximate: runtime overhead, graph buffers and other GPU processes are not included.
+
+## Limitations
+
+- NVIDIA GPUs only for now (no AMD/Apple detection yet).
+- Ollama only for runtime inspection (llama.cpp server support is on the roadmap).
+- Recommendations are heuristics, not guarantees. Treat them as a starting point for benchmarking.
+
+## Roadmap
+
+- Run benchmark automatically during `scan` and correlate speed with offload/context.
+- Windows-specific checks: driver version, WDDM shared memory, desktop VRAM usage.
+- llama.cpp server support and `.env`/registry inspection.
+- Machine-readable rules and regression fixtures for reported issues.
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## License
 
