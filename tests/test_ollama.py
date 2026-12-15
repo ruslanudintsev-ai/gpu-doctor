@@ -83,6 +83,31 @@ class ParseOllamaTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["options"], {"num_predict": 16, "num_ctx": 4096})
         self.assertEqual(client.host, "http://localhost:11434")
 
+    def test_create_model_builds_payload(self) -> None:
+        client = OllamaClient("http://localhost:11434")
+        captured = {}
+
+        def fake_request(path, payload=None):
+            captured["path"] = path
+            captured["payload"] = payload
+            return {"status": "success"}
+
+        client._request = fake_request  # type: ignore[method-assign]
+        status = client.create_model(
+            "llama3.2:3b-ctx4096", "llama3.2:3b", {"num_ctx": 4096}
+        )
+        self.assertEqual(status, "success")
+        self.assertEqual(captured["path"], "/api/create")
+        self.assertEqual(
+            captured["payload"],
+            {
+                "model": "llama3.2:3b-ctx4096",
+                "from": "llama3.2:3b",
+                "stream": False,
+                "parameters": {"num_ctx": 4096},
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

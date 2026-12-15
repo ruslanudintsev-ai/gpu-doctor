@@ -30,6 +30,7 @@ gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
 gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
 gpu-doctor tune --model llama3.2:3b --contexts 2048,4096,8192,16384
+gpu-doctor tune --model llama3.2:3b --apply
 gpu-doctor scan --llama-host http://127.0.0.1:8080
 gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 64
 ```
@@ -39,6 +40,8 @@ gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 6
 llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend.
 
 `tune` estimates KV-cache memory for each candidate context, skips candidates that do not fit free VRAM, benchmarks the rest with `/api/generate` and recommends the largest context whose speed stays within 10% of the fastest measured one.
+
+Add `--apply` to create a derived Ollama model with the recommended `num_ctx` via `/api/create` (named `<model>-ctx<N>` by default, override with `--name`). The base model is left untouched; remove the derived model with `ollama rm <applied-model>`.
 
 Example `tune` output:
 
@@ -101,10 +104,10 @@ Findings:
 
 ## Roadmap
 
-- Optional `tune --apply` to persist recommendations via a Modelfile or environment template.
 - llama.cpp tune support (context is fixed at server startup, so guide `--ctx-size`/`--parallel`).
 - Per-process Ollama VRAM attribution and warnings when another app dominates the GPU.
 - Machine-readable rules and regression fixtures for reported issues.
+- Optional shell completion and config file for repeated checks.
 
 ## Development
 

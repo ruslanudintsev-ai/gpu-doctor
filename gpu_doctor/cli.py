@@ -13,7 +13,7 @@ from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
 from .report import format_benchmark, format_report, format_tune
-from .tune import tune
+from .tune import apply_tune, tune
 
 
 def parse_contexts(raw: str) -> List[int]:
@@ -113,6 +113,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tune_parser.add_argument("--tokens", type=int, default=32, help="Tokens to generate per context")
     tune_parser.add_argument("--timeout", type=float, default=300.0, help="Ollama request timeout")
+    tune_parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Create a derived Ollama model with the recommended num_ctx",
+    )
+    tune_parser.add_argument(
+        "--name",
+        default=None,
+        help="Name for the derived model when --apply is used (default: <model>-ctx<N>)",
+    )
     tune_parser.add_argument("--json", action="store_true", help="Print JSON result")
     return parser
 
@@ -222,6 +232,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 tokens=args.tokens,
                 nvidia_smi_executable=args.nvidia_smi,
             )
+            if args.apply:
+                if result.recommended is None:
+                    print("Error: no recommended context to apply.", file=sys.stderr)
+                    return 1
+                result.applied_model = apply_tune(client, result, name=args.name)
             if args.json:
                 print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
             else:
