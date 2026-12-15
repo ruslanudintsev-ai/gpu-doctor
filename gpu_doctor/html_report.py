@@ -111,6 +111,13 @@ def render_html_report(report: ScanReport, redact: bool = False) -> str:
         '<div class="card"><div class="label">CUDA</div><div class="value">'
         + _esc(data.get("cuda_version") or "unknown")
         + "</div></div>",
+        '<div class="card"><div class="label">Effective free VRAM</div><div class="value">'
+        + (
+            f"{data.get('effective_free_vram_gib'):.2f} GiB"
+            if isinstance(data.get("effective_free_vram_gib"), (int, float))
+            else "unknown"
+        )
+        + "</div></div>",
         '<div class="card"><div class="label">Ollama</div><div class="value">'
         + _esc(ollama.get("version") or "unreachable")
         + "</div></div>",
@@ -194,19 +201,39 @@ def render_html_report(report: ScanReport, redact: bool = False) -> str:
         )
         wddm_processes = wddm.get("processes") or []
         if wddm_processes:
+            if all(process.get("process_name") == "<redacted>" for process in wddm_processes):
+                total_dedicated = sum(
+                    float(process.get("dedicated_usage_gib") or 0)
+                    for process in wddm_processes
+                )
+                total_shared = sum(
+                    float(process.get("shared_usage_gib") or 0)
+                    for process in wddm_processes
+                )
+                process_rows = [
+                    [
+                        "-",
+                        f"{len(wddm_processes)} process(es)",
+                        "<redacted>",
+                        f"{total_dedicated:.2f} GiB",
+                        f"{total_shared:.2f} GiB",
+                    ]
+                ]
+            else:
+                process_rows = [
+                    [
+                        process.get("pid"),
+                        process.get("process_name"),
+                        (process.get("command_line") or "")[:120],
+                        f"{process.get('dedicated_usage_gib', 0):.2f} GiB",
+                        f"{process.get('shared_usage_gib', 0):.2f} GiB",
+                    ]
+                    for process in wddm_processes
+                ]
             parts.append(
                 _table(
                     ["PID", "Process", "Command", "Dedicated", "Shared"],
-                    [
-                        [
-                            process.get("pid"),
-                            process.get("process_name"),
-                            (process.get("command_line") or "")[:120],
-                            f"{process.get('dedicated_usage_gib', 0):.2f} GiB",
-                            f"{process.get('shared_usage_gib', 0):.2f} GiB",
-                        ]
-                        for process in wddm_processes
-                    ],
+                    process_rows,
                 )
             )
 

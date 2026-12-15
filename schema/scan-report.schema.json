@@ -16,8 +16,9 @@
     "llama_cpp",
     "findings"
   ],
-  "properties": {
+    "properties": {
     "schema_version": {"type": "integer", "enum": [1]},
+    "effective_free_vram_gib": {"type": ["number", "null"]},
     "gpu": {
       "type": "object",
       "required": ["detected", "error", "devices", "processes"],

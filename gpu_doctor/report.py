@@ -7,8 +7,10 @@ from typing import Any, Dict, List
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
 from .fit import FitCollection, FitResult
+from .redaction import redact_urls
 from .rules import Rule
 from .tune import LlamaCppTuneResult, TuneResult
+from .windows import effective_free_vram_bytes
 
 SEVERITY_LABELS = {
     "error": "ERROR",
@@ -35,6 +37,9 @@ def format_report(report: ScanReport, redact: bool = False) -> str:
         lines.append("GPU: not detected")
     if report.cuda_version:
         lines.append(f"CUDA: {report.cuda_version}")
+    effective_bytes = effective_free_vram_bytes(report.gpus, report.wddm)
+    if effective_bytes is not None:
+        lines.append(f"Effective free VRAM: {effective_bytes / (1024.0 ** 3):.2f} GiB")
 
     if report.processes:
         lines.append("GPU processes:")
@@ -157,9 +162,11 @@ def format_report(report: ScanReport, redact: bool = False) -> str:
     if report.findings:
         for finding in report.findings:
             label = SEVERITY_LABELS.get(finding.severity, finding.severity.upper())
-            lines.append(f"[{label}] {finding.code}: {finding.message}")
+            message = redact_urls(finding.message) if redact else finding.message
+            lines.append(f"[{label}] {finding.code}: {message}")
             for item in finding.advice:
-                lines.append(f"    - {item}")
+                advice = redact_urls(item) if redact else item
+                lines.append(f"    - {advice}")
     else:
         lines.append("  (none)")
 
