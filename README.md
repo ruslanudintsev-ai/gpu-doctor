@@ -36,6 +36,7 @@ gpu-doctor scan --llama-host http://127.0.0.1:8080
 gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 64
 gpu-doctor rules
 gpu-doctor rules --json
+gpu-doctor completion --shell bash
 ```
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement.
@@ -91,6 +92,37 @@ Findings:
     - Use a smaller quantization/model or close other GPU applications.
 ```
 
+## Configuration
+
+Optional defaults can be stored in a JSON config file:
+
+- `%APPDATA%\gpu-doctor\config.json` on Windows,
+- `$XDG_CONFIG_HOME/gpu-doctor/config.json` (or `~/.config/gpu-doctor/config.json`) on Linux/macOS,
+- or any path via the `GPU_DOCTOR_CONFIG` environment variable.
+
+Supported keys: `host`, `llama_host`, `nvidia_smi`, `contexts` (list or comma-separated string), `timeout`, `tokens`, `backend` (`ollama` or `llama-cpp`). Explicit command line flags override config values.
+
+```json
+{
+  "host": "http://127.0.0.1:11434",
+  "llama_host": "http://127.0.0.1:8080",
+  "contexts": [2048, 4096, 8192, 16384],
+  "tokens": 32,
+  "timeout": 5
+}
+```
+
+## Shell completion
+
+```bash
+gpu-doctor completion --shell bash
+gpu-doctor completion --shell zsh
+gpu-doctor completion --shell fish
+gpu-doctor completion --shell powershell
+```
+
+With no `--shell`, the shell is detected from the environment (PowerShell on Windows, otherwise `$SHELL`).
+
 ## How it works
 
 - **GPU**: `nvidia-smi --query-gpu=...`, `--query-compute-apps=...` and the driver's CUDA version from the `nvidia-smi` header.
@@ -109,7 +141,6 @@ Findings:
 
 ## Roadmap
 
-- Optional shell completion and config file for repeated checks.
 - Benchmark-driven llama.cpp guidance with restart helpers.
 - More regression fixtures as new issues are reported.
 

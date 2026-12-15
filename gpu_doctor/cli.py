@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
 from .benchmark import run_benchmark, run_llama_cpp_benchmark
+from .completion import SHELLS, build_completion, detect_shell
+from .config import ConfigError, load_config
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
@@ -41,6 +43,93 @@ def parse_contexts(raw: str) -> List[int]:
     return sorted(set(contexts))
 
 
+def _resolve_contexts(raw: Optional[str], config: Dict[str, Any]) -> List[int]:
+    if raw is not None and str(raw).strip():
+        return parse_contexts(str(raw))
+    configured = config.get("contexts")
+    if configured is None:
+        return list(DEFAULT_CONTEXTS)
+    if isinstance(configured, str):
+        return parse_contexts(configured)
+    if isinstance(configured, (list, tuple)):
+        values: List[int] = []
+        for item in configured:
+            try:
+                value = int(item)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "Config 'contexts' must contain positive integers"
+                ) from exc
+            if value <= 0:
+                raise ValueError("Config 'contexts' must contain positive integers")
+            values.append(value)
+        if not values:
+            raise ValueError("Config 'contexts' must not be empty")
+        return sorted(set(values))
+    raise ValueError(
+        "Config 'contexts' must be a comma-separated string or a list of integers"
+    )
+
+
+def _resolve_timeout(
+    raw: Optional[float], config: Dict[str, Any], default: float
+) -> float:
+    if raw is not None:
+        return raw
+    value = config.get("timeout")
+    if value is None:
+        return default
+    try:
+        timeout = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Config 'timeout' must be a number") from exc
+    if timeout <= 0:
+        raise ValueError("Config 'timeout' must be positive")
+    return timeout
+
+
+def _resolve_tokens(
+    raw: Optional[int], config: Dict[str, Any], default: int
+) -> int:
+    if raw is not None:
+        return raw
+    value = config.get("tokens")
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Config 'tokens' must be an integer") from exc
+
+
+def _resolve_backend(raw: Optional[str], config: Dict[str, Any]) -> str:
+    backend = raw or config.get("backend") or "ollama"
+    if backend not in ("ollama", "llama-cpp"):
+        raise ValueError("Config 'backend' must be 'ollama' or 'llama-cpp'")
+    return backend
+
+
+def _config_string(config: Dict[str, Any], key: str) -> Optional[str]:
+    value = config.get(key)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _resolve_host(raw: Optional[str], config: Dict[str, Any], backend: str) -> str:
+    if raw:
+        return raw
+    if backend == "ollama":
+        return _config_string(config, "host") or DEFAULT_HOST
+    return _config_string(config, "llama_host") or DEFAULT_LLAMA_HOST
+
+
+def _resolve_nvidia_smi(raw: Optional[str], config: Dict[str, Any]) -> str:
+    if raw:
+        return raw
+    return _config_string(config, "nvidia_smi") or "nvidia-smi"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gpu-doctor",
@@ -53,19 +142,25 @@ def build_parser() -> argparse.ArgumentParser:
         "scan",
         help="Inspect GPU, Ollama and model placement and suggest fixes.",
     )
-    scan_parser.add_argument("--host", default=DEFAULT_HOST, help="Ollama API base URL")
+    scan_parser.add_argument(
+        "--host", default=None, help="Ollama API base URL (default: config host or local Ollama)"
+    )
     scan_parser.add_argument("--model", default=None, help="Model name to inspect")
-    scan_parser.add_argument("--nvidia-smi", default="nvidia-smi", help="Path to nvidia-smi")
+    scan_parser.add_argument(
+        "--nvidia-smi", default=None, help="Path to nvidia-smi (default: config or PATH)"
+    )
     scan_parser.add_argument(
         "--contexts",
-        default=",".join(str(c) for c in DEFAULT_CONTEXTS),
-        help="Comma-separated context sizes to estimate",
+        default=None,
+        help="Comma-separated context sizes to estimate (default: config or 2048,4096,8192,16384)",
     )
-    scan_parser.add_argument("--timeout", type=float, default=3.0, help="Ollama request timeout")
+    scan_parser.add_argument(
+        "--timeout", type=float, default=None, help="Ollama request timeout (default: config or 3s)"
+    )
     scan_parser.add_argument(
         "--llama-host",
         default=None,
-        help="llama.cpp server URL (default: auto-probe http://127.0.0.1:8080)",
+        help="llama.cpp server URL (default: config llama_host or auto-probe http://127.0.0.1:8080)",
     )
     scan_parser.add_argument(
         "--benchmark",
@@ -75,8 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
     scan_parser.add_argument(
         "--tokens",
         type=int,
-        default=32,
-        help="Tokens to generate when --benchmark is used",
+        default=None,
+        help="Tokens to generate when --benchmark is used (default: config or 32)",
     )
     scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
 
@@ -87,8 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
     bench_parser.add_argument(
         "--backend",
         choices=["ollama", "llama-cpp"],
-        default="ollama",
-        help="Runtime to benchmark (default: ollama)",
+        default=None,
+        help="Runtime to benchmark (default: config backend or ollama)",
     )
     bench_parser.add_argument(
         "--host",
@@ -96,14 +191,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Server base URL (default depends on --backend)",
     )
     bench_parser.add_argument("--model", default=None, help="Model name to benchmark")
-    bench_parser.add_argument("--tokens", type=int, default=64, help="Tokens to generate")
+    bench_parser.add_argument(
+        "--tokens",
+        type=int,
+        default=None,
+        help="Tokens to generate (default: config or 64)",
+    )
     bench_parser.add_argument("--num-ctx", type=int, default=None, help="Context size")
     bench_parser.add_argument(
         "--contexts",
         default="",
         help="Optional comma-separated contexts to compare (runs each one)",
     )
-    bench_parser.add_argument("--timeout", type=float, default=120.0, help="Request timeout")
+    bench_parser.add_argument(
+        "--timeout", type=float, default=None, help="Request timeout (default: config or 120s)"
+    )
     bench_parser.add_argument("--json", action="store_true", help="Print JSON results")
 
     tune_parser = subparsers.add_parser(
@@ -113,8 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
     tune_parser.add_argument(
         "--backend",
         choices=["ollama", "llama-cpp"],
-        default="ollama",
-        help="Runtime to tune (default: ollama)",
+        default=None,
+        help="Runtime to tune (default: config backend or ollama)",
     )
     tune_parser.add_argument(
         "--host",
@@ -122,14 +224,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Server base URL (default depends on --backend)",
     )
     tune_parser.add_argument("--model", default=None, help="Model name to tune")
-    tune_parser.add_argument("--nvidia-smi", default="nvidia-smi", help="Path to nvidia-smi")
+    tune_parser.add_argument(
+        "--nvidia-smi", default=None, help="Path to nvidia-smi (default: config or PATH)"
+    )
     tune_parser.add_argument(
         "--contexts",
-        default=",".join(str(c) for c in DEFAULT_CONTEXTS),
-        help="Comma-separated context sizes to compare",
+        default=None,
+        help="Comma-separated context sizes to compare (default: config or 2048,4096,8192,16384)",
     )
-    tune_parser.add_argument("--tokens", type=int, default=32, help="Tokens to generate per context")
-    tune_parser.add_argument("--timeout", type=float, default=300.0, help="Server request timeout")
+    tune_parser.add_argument(
+        "--tokens",
+        type=int,
+        default=None,
+        help="Tokens to generate per context (default: config or 32)",
+    )
+    tune_parser.add_argument(
+        "--timeout", type=float, default=None, help="Server request timeout (default: config or 300s)"
+    )
     tune_parser.add_argument(
         "--apply",
         action="store_true",
@@ -147,6 +258,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="List diagnostic finding codes, severities and meanings.",
     )
     rules_parser.add_argument("--json", action="store_true", help="Print JSON rules")
+
+    completion_parser = subparsers.add_parser(
+        "completion",
+        help="Print a shell completion script.",
+    )
+    completion_parser.add_argument(
+        "--shell",
+        choices=list(SHELLS),
+        default=None,
+        help="Shell to generate completions for (default: auto-detect)",
+    )
     return parser
 
 
@@ -165,22 +287,36 @@ def resolve_model(client: OllamaClient, requested: Optional[str]) -> Optional[st
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
     try:
         if args.command == "scan":
-            contexts = parse_contexts(args.contexts)
-            if args.tokens <= 0:
+            contexts = _resolve_contexts(args.contexts, config)
+            tokens = _resolve_tokens(args.tokens, config, 32)
+            if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
-            client = OllamaClient(args.host, timeout=args.timeout)
+            timeout = _resolve_timeout(args.timeout, config, 3.0)
+            host = _resolve_host(args.host, config, "ollama")
+            nvidia_smi = _resolve_nvidia_smi(args.nvidia_smi, config)
+            llama_host = (
+                args.llama_host
+                if args.llama_host is not None
+                else _config_string(config, "llama_host")
+            )
+            client = OllamaClient(host, timeout=timeout)
             report = scan(
                 client,
-                nvidia_smi_executable=args.nvidia_smi,
+                nvidia_smi_executable=nvidia_smi,
                 model=args.model,
                 contexts=contexts,
                 benchmark=args.benchmark,
-                benchmark_tokens=args.tokens,
-                llama_host=args.llama_host,
+                benchmark_tokens=tokens,
+                llama_host=llama_host,
             )
             if args.json:
                 print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
@@ -189,23 +325,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if args.command == "benchmark":
-            if args.tokens <= 0:
+            backend = _resolve_backend(args.backend, config)
+            tokens = _resolve_tokens(args.tokens, config, 64)
+            if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
-            if args.backend == "llama-cpp":
+            timeout = _resolve_timeout(args.timeout, config, 120.0)
+            if backend == "llama-cpp":
                 if args.contexts or args.num_ctx is not None:
                     print(
                         "Error: --contexts/--num-ctx are managed by llama.cpp server startup (--ctx-size).",
                         file=sys.stderr,
                     )
                     return 2
-                host = args.host or DEFAULT_LLAMA_HOST
-                llama_client = LlamaCppClient(host, timeout=args.timeout)
+                host = _resolve_host(args.host, config, backend)
+                llama_client = LlamaCppClient(host, timeout=timeout)
                 llama_info = llama_client.info()
                 llama_result = run_llama_cpp_benchmark(
                     llama_client,
                     model=llama_info.display_name,
-                    tokens=args.tokens,
+                    tokens=tokens,
                     num_ctx=llama_info.n_ctx,
                 )
                 if args.json:
@@ -220,19 +359,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 contexts = list(parse_contexts(args.contexts))
             else:
                 contexts = [args.num_ctx]
-            host = args.host or DEFAULT_HOST
-            client = OllamaClient(host, timeout=args.timeout)
+            host = _resolve_host(args.host, config, backend)
+            client = OllamaClient(host, timeout=timeout)
             try:
                 model = resolve_model(client, args.model)
             except OllamaError as exc:
                 print(f"Error: {exc}", file=sys.stderr)
                 return 1
             if not model:
-                print("Error: no model found in Ollama. Pull one first or pass --model.", file=sys.stderr)
+                print(
+                    "Error: no model found in Ollama. Pull one first or pass --model.",
+                    file=sys.stderr,
+                )
                 return 1
             results = []
             for context in contexts:
-                result = run_benchmark(client, model=model, tokens=args.tokens, num_ctx=context)
+                result = run_benchmark(client, model=model, tokens=tokens, num_ctx=context)
                 results.append(result)
                 if not args.json:
                     print(format_benchmark(result))
@@ -243,24 +385,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if args.command == "tune":
-            if args.tokens <= 0:
+            backend = _resolve_backend(args.backend, config)
+            tokens = _resolve_tokens(args.tokens, config, 32)
+            if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
-            contexts = parse_contexts(args.contexts)
-            if args.backend == "llama-cpp":
+            timeout = _resolve_timeout(args.timeout, config, 300.0)
+            contexts = _resolve_contexts(args.contexts, config)
+            nvidia_smi = _resolve_nvidia_smi(args.nvidia_smi, config)
+            if backend == "llama-cpp":
                 if args.apply or args.name:
                     print(
                         "Error: --apply/--name are only supported with --backend ollama.",
                         file=sys.stderr,
                     )
                     return 2
-                host = args.host or DEFAULT_LLAMA_HOST
-                llama_client = LlamaCppClient(host, timeout=args.timeout)
+                host = _resolve_host(args.host, config, backend)
+                llama_client = LlamaCppClient(host, timeout=timeout)
                 llama_result = tune_llama_cpp(
                     llama_client,
                     contexts=contexts,
-                    tokens=args.tokens,
-                    nvidia_smi_executable=args.nvidia_smi,
+                    tokens=tokens,
+                    nvidia_smi_executable=nvidia_smi,
                 )
                 if args.json:
                     print(
@@ -269,14 +415,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 else:
                     print(format_llama_cpp_tune(llama_result))
                 return 0
-            host = args.host or DEFAULT_HOST
-            client = OllamaClient(host, timeout=args.timeout)
+            host = _resolve_host(args.host, config, backend)
+            client = OllamaClient(host, timeout=timeout)
             result = tune(
                 client,
                 model=args.model,
                 contexts=contexts,
-                tokens=args.tokens,
-                nvidia_smi_executable=args.nvidia_smi,
+                tokens=tokens,
+                nvidia_smi_executable=nvidia_smi,
             )
             if args.apply:
                 if result.recommended is None:
@@ -301,6 +447,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 )
             else:
                 print(format_rules(rules))
+            return 0
+
+        if args.command == "completion":
+            shell = args.shell or detect_shell()
+            script = build_completion(shell)
+            print(script, end="" if script.endswith("\n") else "\n")
             return 0
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
