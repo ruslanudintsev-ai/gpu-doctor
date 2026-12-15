@@ -19,6 +19,7 @@ from .completion import SHELLS, build_completion, detect_shell
 from .config import ConfigError, load_config
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
 from .fit import collect_fit, parse_size
+from .fixes import recommend_env, render_env_script
 from .html_report import render_html_report
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
@@ -223,6 +224,29 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Compare the current scan with a saved JSON report",
     )
+    scan_parser.add_argument(
+        "--export-env",
+        choices=["powershell", "bash"],
+        default=None,
+        help="Generate an Ollama environment fix script (printed as a dry-run unless --export-path is given)",
+    )
+    scan_parser.add_argument(
+        "--export-path",
+        default=None,
+        metavar="PATH",
+        help="Write the --export-env script to PATH",
+    )
+    scan_parser.add_argument(
+        "--fail-on",
+        choices=["never", "info", "warn", "error"],
+        default="never",
+        help="Exit with code 1 when findings at or above this severity are present",
+    )
+    scan_parser.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="Exit with code 1 when --compare reports newly added finding codes",
+    )
     scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
 
     bench_parser = subparsers.add_parser(
@@ -386,6 +410,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
+            if args.fail_on_regression and not args.compare:
+                print(
+                    "Error: --fail-on-regression requires --compare.",
+                    file=sys.stderr,
+                )
+                return 2
+            if args.export_path and not args.export_env:
+                print(
+                    "Error: --export-path requires --export-env.",
+                    file=sys.stderr,
+                )
+                return 2
             timeout = _resolve_timeout(args.timeout, config, 3.0)
             host = _resolve_host(args.host, config, "ollama")
             nvidia_smi = _resolve_nvidia_smi(args.nvidia_smi, config)
@@ -433,6 +469,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"Error: cannot compare with baseline: {exc}", file=sys.stderr)
                     return 2
                 data["comparison"] = comparison
+            env_fix = None
+            script = None
+            if args.export_env:
+                env_fix = recommend_env(report)
+                script = render_env_script(env_fix, args.export_env)
+                if args.export_path:
+                    try:
+                        Path(args.export_path).write_text(script, encoding="utf-8")
+                    except OSError as exc:
+                        print(
+                            f"Error: cannot write environment script: {exc}",
+                            file=sys.stderr,
+                        )
+                        return 1
+                data["env_fix"] = {
+                    "shell": args.export_env,
+                    "env": env_fix,
+                    "script": script,
+                    "path": args.export_path,
+                }
             if args.json:
                 print(json.dumps(data, ensure_ascii=False, indent=2))
             else:
@@ -444,7 +500,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"HTML report written to {args.html}")
                 if args.save:
                     print(f"JSON report saved to {args.save}")
-            return 0
+                if script is not None:
+                    if args.export_path:
+                        print(f"Environment fix script saved to {args.export_path}")
+                    else:
+                        print()
+                        print(
+                            "Recommended environment script "
+                            "(dry-run, use --export-path FILE to save):"
+                        )
+                        print(script, end="")
+            exit_code = 0
+            if args.fail_on != "never":
+                thresholds = {
+                    "info": {"info", "warn", "error"},
+                    "warn": {"warn", "error"},
+                    "error": {"error"},
+                }
+                if any(
+                    finding.severity in thresholds[args.fail_on]
+                    for finding in report.findings
+                ):
+                    exit_code = 1
+            if args.fail_on_regression and comparison is not None:
+                if comparison.get("findings", {}).get("added"):
+                    exit_code = 1
+            return exit_code
 
         if args.command == "benchmark":
             backend = _resolve_backend(args.backend, config)

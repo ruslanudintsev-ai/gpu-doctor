@@ -8,7 +8,7 @@ from unittest import mock
 
 from gpu_doctor.benchmark import BenchmarkResult
 from gpu_doctor.cli import main, parse_contexts
-from gpu_doctor.diagnose import ScanReport
+from gpu_doctor.diagnose import Finding, ScanReport
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaModel, RunningModel
 
@@ -32,7 +32,7 @@ class CliTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def dummy_report(self) -> ScanReport:
+    def dummy_report(self, findings=None) -> ScanReport:
         return ScanReport(
             gpus=[],
             processes=[],
@@ -45,7 +45,7 @@ class CliTests(unittest.TestCase):
             selected_model=None,
             model_info=None,
             kv_estimates={},
-            findings=[],
+            findings=list(findings or []),
             cuda_version="12.8",
             environment={"OLLAMA_KV_CACHE_TYPE": "q8_0"},
             benchmark=BenchmarkResult(
@@ -96,6 +96,136 @@ class CliTests(unittest.TestCase):
                 code = main(["scan", "--gpu-events"])
         self.assertEqual(code, 0)
         self.assertTrue(scan_mock.call_args.kwargs["check_gpu_events"])
+
+    def test_scan_export_env_dry_run(self) -> None:
+        report = self.dummy_report(
+            [
+                Finding(
+                    "warn",
+                    "context_pressure",
+                    "Context pressure",
+                    ["Set context to 4096: `OLLAMA_CONTEXT_LENGTH=4096`."],
+                )
+            ]
+        )
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=report):
+            with contextlib.redirect_stdout(out):
+                code = main(["scan", "--export-env", "bash"])
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("Recommended environment script", text)
+        self.assertIn("export OLLAMA_CONTEXT_LENGTH='4096'", text)
+        self.assertIn("export OLLAMA_NUM_PARALLEL='1'", text)
+        self.assertIn("export OLLAMA_KV_CACHE_TYPE='q8_0'", text)
+
+    def test_scan_export_env_to_file(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        report = self.dummy_report([Finding("info", "parallel_slots", "parallel")])
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "fix.ps1"
+            out = io.StringIO()
+            with mock.patch("gpu_doctor.cli.scan", return_value=report):
+                with contextlib.redirect_stdout(out):
+                    code = main(
+                        ["scan", "--export-env", "powershell", "--export-path", str(target)]
+                    )
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "[Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL', '1', 'User')",
+                target.read_text(encoding="utf-8"),
+            )
+            self.assertIn("Environment fix script saved", out.getvalue())
+
+    def test_scan_export_path_requires_export_env(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["scan", "--export-path", "fix.sh"])
+        self.assertEqual(code, 2)
+        self.assertIn("--export-path requires --export-env", err.getvalue())
+
+    def test_scan_fail_on_thresholds(self) -> None:
+        info_report = self.dummy_report([Finding("info", "parallel_slots", "parallel")])
+        warn_report = self.dummy_report(
+            [Finding("warn", "partial_cpu_offload", "partial")]
+        )
+        empty_report = self.dummy_report([])
+        cases = [
+            (info_report, ["scan", "--fail-on", "warn"], 0),
+            (info_report, ["scan", "--fail-on", "info"], 1),
+            (warn_report, ["scan", "--fail-on", "warn"], 1),
+            (empty_report, ["scan", "--fail-on", "warn"], 0),
+        ]
+        for report, args, expected in cases:
+            out = io.StringIO()
+            with mock.patch("gpu_doctor.cli.scan", return_value=report):
+                with contextlib.redirect_stdout(out):
+                    code = main(args)
+            self.assertEqual(code, expected, args)
+
+    def test_scan_fail_on_regression(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        report = self.dummy_report([Finding("warn", "partial_cpu_offload", "partial")])
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp) / "baseline.json"
+            baseline.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "gpu": {"devices": []},
+                        "models": {},
+                        "benchmark": None,
+                        "findings": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with mock.patch("gpu_doctor.cli.scan", return_value=report):
+                with contextlib.redirect_stdout(out):
+                    code = main(
+                        [
+                            "scan",
+                            "--compare",
+                            str(baseline),
+                            "--fail-on-regression",
+                            "--json",
+                        ]
+                    )
+            self.assertEqual(code, 1)
+            payload = json.loads(out.getvalue())
+            self.assertIn("partial_cpu_offload", payload["comparison"]["findings"]["added"])
+
+            baseline.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "gpu": {"devices": []},
+                        "models": {},
+                        "benchmark": None,
+                        "findings": [{"code": "partial_cpu_offload"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with mock.patch("gpu_doctor.cli.scan", return_value=report):
+                with contextlib.redirect_stdout(out):
+                    code = main(
+                        ["scan", "--compare", str(baseline), "--fail-on-regression"]
+                    )
+            self.assertEqual(code, 0)
+
+    def test_scan_fail_on_regression_requires_compare(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["scan", "--fail-on-regression"])
+        self.assertEqual(code, 2)
+        self.assertIn("requires --compare", err.getvalue())
 
     def test_scan_rejects_non_positive_tokens(self) -> None:
         err = io.StringIO()

@@ -35,6 +35,10 @@ gpu-doctor scan --html report.html
 gpu-doctor scan --html report.html --redact
 gpu-doctor scan --save baseline.json
 gpu-doctor scan --compare baseline.json
+gpu-doctor scan --compare baseline.json --fail-on-regression
+gpu-doctor scan --fail-on warn
+gpu-doctor scan --export-env powershell --export-path fix-env.ps1
+gpu-doctor scan --export-env bash
 gpu-doctor scan --json
 gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
@@ -54,6 +58,8 @@ gpu-doctor completion --shell bash
 ```
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement. Use `--html report.html` for a self-contained shareable report (attach it to GitHub issues) and `--redact` to hide hosts, model paths, environment values and process names. `--save report.json` stores a JSON scan report; `--compare baseline.json` reports added/resolved finding codes, VRAM deltas and benchmark speed changes.
+
+For automation: `--fail-on info|warn|error` exits with code 1 when findings at or above that severity are present, and `--fail-on-regression` returns 1 when `--compare` detects newly added finding codes. `--export-env powershell|bash` renders an Ollama environment fix script from the current findings; without `--export-path` it is printed as a dry-run preview, with `--export-path FILE` it is saved. Scripts are never executed automatically.
 
 `benchmark` supports `--runs N` and `--warmup` to report median/min/max tokens/s across repeated runs instead of a single noisy sample. JSON output from all commands includes a `schema_version` field; benchmark JSON wraps results in `{"schema_version": 1, "results": [...]}`.
 
