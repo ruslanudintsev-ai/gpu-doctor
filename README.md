@@ -29,9 +29,31 @@ gpu-doctor scan --json
 gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
 gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
+gpu-doctor tune --model llama3.2:3b --contexts 2048,4096,8192,16384
 ```
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement.
+
+`tune` estimates KV-cache memory for each candidate context, skips candidates that do not fit free VRAM, benchmarks the rest with `/api/generate` and recommends the largest context whose speed stays within 10% of the fastest measured one.
+
+Example `tune` output:
+
+```text
+GPU Doctor Tune
+================
+Model: llama3.2:3b
+Free VRAM: 5.90 GiB
+Model weights: 2.00 GiB
+
+ num_ctx      KV f16   est total   fits         speed
+    2048    0.25 GiB    2.25 GiB    yes     30.0 tok/s
+    4096    0.50 GiB    2.50 GiB    yes     29.4 tok/s
+    8192    1.00 GiB    3.00 GiB    yes     24.1 tok/s
+   16384    2.00 GiB    4.00 GiB    yes     18.7 tok/s
+Recommended: num_ctx=16384
+Notes:
+  - Recommended num_ctx=16384 (largest context within 10% of the fastest measured speed).
+```
 
 Example `scan` output:
 
@@ -72,7 +94,7 @@ Findings:
 
 ## Roadmap
 
-- Validate recommended context/KV settings by benchmarking each candidate automatically.
+- Optional `tune --apply` to persist recommendations via a Modelfile or environment template.
 - Windows-specific checks: WDDM shared memory and desktop VRAM usage.
 - llama.cpp server support and on-disk `.env`/registry inspection.
 - Machine-readable rules and regression fixtures for reported issues.
