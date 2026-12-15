@@ -13,7 +13,7 @@ class CompletionScriptTests(unittest.TestCase):
     def test_all_shells_include_commands_and_flags(self) -> None:
         for shell in SHELLS:
             script = build_completion(shell)
-            for command in ("scan", "benchmark", "tune", "rules", "completion"):
+            for command in ("scan", "benchmark", "tune", "fit", "rules", "completion"):
                 self.assertIn(command, script, f"{shell}: missing {command}")
             self.assertIn("backend", script, f"{shell}: missing backend option")
             self.assertIn("json", script, f"{shell}: missing json option")

@@ -12,6 +12,7 @@ COMMANDS = {
     "scan": "Inspect GPU, Ollama and model placement and suggest fixes",
     "benchmark": "Measure generation speed with Ollama or llama.cpp",
     "tune": "Benchmark candidate context sizes and recommend settings",
+    "fit": "Estimate context sizes and VRAM fit for GGUF models",
     "rules": "List diagnostic finding codes and meanings",
     "completion": "Print a shell completion script",
 }
@@ -52,6 +53,7 @@ COMMAND_OPTIONS: Dict[str, List[str]] = {
     ],
     "rules": ["--json"],
     "completion": ["--shell"],
+    "fit": ["--size", "--contexts", "--nvidia-smi", "--json"],
 }
 
 
