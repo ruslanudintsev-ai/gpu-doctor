@@ -173,7 +173,17 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 
 ## Status
 
-v0.3 is complete: GPU/Ollama/llama.cpp scanning, runtime and log diagnostics (multi-model pressure, context-limit checks, registry env, opt-in log scan), Windows WDDM telemetry with command lines and GPU reset event checks, benchmarking with repeated-run statistics, `tune` for both runtimes (including `--apply` for Ollama), offline `fit` planning, HTML reports with redaction, baseline comparison, CI fail modes, generated environment fix scripts, JSON config, shell completion, a documented rules catalog, JSON Schema files and replayable regression fixtures. See [ROADMAP.md](ROADMAP.md) for v1.0 plans.
+v1.0 is complete: NVIDIA/AMD ROCm/Apple Silicon/Intel telemetry, Ollama/llama.cpp/LM Studio/vLLM runtimes, runtime and log diagnostics, tuning and fit planning, HTML reports, baseline comparison, CI fail modes, environment fix scripts, JSON config, shell completion, rules catalog, JSON Schema files, GitHub Action, docs site and regression fixtures. See [ROADMAP.md](ROADMAP.md) for the full history.
+
+### GitHub Action
+
+```yaml
+- uses: ruslanudintsev-ai/gpu-doctor@v1
+  with:
+    args: scan --fail-on warn --html gpu-report.html --redact
+```
+
+Run it on a self-hosted GPU runner with Python 3.9+ available.
 
 ## Development
 
