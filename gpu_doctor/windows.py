@@ -355,6 +355,27 @@ def query_gpu_reset_events(
     return parse_gpu_events(payload, days)
 
 
+def available_for_model_bytes(
+    gpus: List[Any],
+    free_bytes: Optional[int],
+    model_vram_bytes: int = 0,
+) -> Optional[int]:
+    """Estimate VRAM available to a model, including its own currently loaded VRAM.
+
+    When the model is already resident, ``free_bytes`` excludes its allocation;
+    adding that allocation back (while keeping other reserved VRAM excluded)
+    gives a realistic budget for evaluating other context sizes.
+    """
+    if free_bytes is None:
+        return None
+    if not gpus or not model_vram_bytes:
+        return free_bytes
+    total_bytes = int(gpus[0].memory_total_mib * 1024 * 1024)
+    reserved = max(0, total_bytes - free_bytes)
+    other_reserved = max(0, reserved - int(model_vram_bytes))
+    return max(0, min(total_bytes, total_bytes - other_reserved))
+
+
 def effective_free_vram_bytes(
     gpus: List[Any],
     wddm: Optional[WddmMemoryInfo],

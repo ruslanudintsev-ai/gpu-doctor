@@ -32,7 +32,7 @@
     "wddm_shared_memory",
     "ollama_vram_process",
     "gpu_process_competition",
-    "context_pressure"
+    "context_fits"
   ],
-  "absent_codes": ["context_fits"]
+  "absent_codes": ["context_pressure"]
 }

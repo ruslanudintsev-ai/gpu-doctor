@@ -16,7 +16,12 @@ from .kv import estimate_kv_cache
 from .llama_cpp import LlamaCppClient, LlamaCppError, LlamaCppInfo
 from .ollama import OllamaClient, OllamaError
 from .schema import SCHEMA_VERSION
-from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
+from .windows import (
+    WddmMemoryInfo,
+    available_for_model_bytes,
+    effective_free_vram_bytes,
+    query_wddm_memory,
+)
 
 GIB = 1024.0 ** 3
 
@@ -109,8 +114,8 @@ def tune(
     if report.ollama_error:
         raise OllamaError(report.ollama_error)
 
-    free_bytes = effective_free_vram_bytes(report.gpus, report.wddm)
-    free_vram_gib = free_bytes / GIB if free_bytes is not None else None
+    base_free_bytes = effective_free_vram_bytes(report.gpus, report.wddm)
+    free_vram_gib = base_free_bytes / GIB if base_free_bytes is not None else None
 
     selected = report.selected_model
     if not selected:
@@ -126,11 +131,19 @@ def tune(
         if models_match(installed_model.name, selected):
             weights_bytes = installed_model.size_bytes
             break
-    if not weights_bytes:
-        for running_model in report.running:
-            if models_match(running_model.name, selected):
+    running_selected = None
+    for running_model in report.running:
+        if models_match(running_model.name, selected):
+            running_selected = running_model
+            if not weights_bytes:
                 weights_bytes = running_model.size_bytes
-                break
+            break
+    free_bytes = available_for_model_bytes(
+        report.gpus,
+        base_free_bytes,
+        running_selected.size_vram_bytes if running_selected is not None else 0,
+    )
+    free_vram_gib = free_bytes / GIB if free_bytes is not None else None
     weights_gib = weights_bytes / GIB if weights_bytes else None
 
     candidates: List[TuneCandidate] = []
@@ -144,7 +157,7 @@ def tune(
             estimated_total_gib = (estimate.total_bytes + weights_bytes) / GIB
         fits: Optional[bool] = None
         if estimated_total_gib is not None and free_bytes is not None:
-            fits = estimated_total_gib * GIB <= free_bytes * 0.95
+            fits = estimated_total_gib * GIB <= free_bytes * 0.90
         candidates.append(
             TuneCandidate(
                 num_ctx=context,
