@@ -32,12 +32,12 @@ def completed(stdout: str = "") -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
 
 
-def fake_nvidia_smi() -> Any:
+def fake_nvidia_smi(gpu_csv: str = GPU_CSV) -> Any:
     def runner(args, **kwargs):
         if any("compute-apps" in str(part) for part in args):
             return completed("")
         if any("--query-gpu" in str(part) for part in args):
-            return completed(GPU_CSV)
+            return completed(gpu_csv)
         return completed("CUDA Version: 12.8\n")
 
     return runner
@@ -215,7 +215,9 @@ class TuneTests(NoWddmMixin, unittest.TestCase):
         result = tune(
             client,
             contexts=[2048, 4096, 8192],
-            nvidia_smi_runner=fake_nvidia_smi(),
+            nvidia_smi_runner=fake_nvidia_smi(
+                "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 5120 MiB, 1024 MiB, 621.47\n"
+            ),
         )
         candidate_8192 = next(c for c in result.candidates if c.num_ctx == 8192)
         self.assertFalse(candidate_8192.fits_vram)

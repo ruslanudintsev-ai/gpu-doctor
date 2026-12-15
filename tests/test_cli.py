@@ -80,6 +80,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(scan_mock.call_args.kwargs["benchmark"])
         self.assertEqual(scan_mock.call_args.kwargs["benchmark_tokens"], 16)
         self.assertEqual(scan_mock.call_args.kwargs["llama_host"], "http://127.0.0.1:9999")
+        self.assertGreaterEqual(scan_mock.call_args.args[0].timeout, 120.0)
 
     def test_scan_log_flags_forwarded(self) -> None:
         out = io.StringIO()

@@ -163,7 +163,7 @@ class ScanTests(NoWddmMixin, unittest.TestCase):
         report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         pressure = next(f for f in report.findings if f.code == "context_pressure")
         self.assertEqual(pressure.severity, "warn")
-        self.assertTrue(any("num_ctx=4096" in advice for advice in pressure.advice))
+        self.assertTrue(any("num_ctx=8192" in advice for advice in pressure.advice))
         self.assertEqual(report.kv_estimates[16384].total_bytes, 2 * GIB)
 
     def test_healthy_report_has_no_warnings(self) -> None:
@@ -185,6 +185,33 @@ class ScanTests(NoWddmMixin, unittest.TestCase):
         self.assertIn("context_fits", finding_codes(report))
         self.assertEqual(report.cuda_version, "12.8")
         self.assertFalse([f for f in report.findings if f.severity in ("warn", "error")])
+
+    def test_nested_model_info_response_is_unwrapped(self) -> None:
+        client = FakeClient(
+            installed=[OllamaModel(name="llama3.2:3b", size_bytes=2 * GIB)],
+            running=[
+                RunningModel(
+                    name="llama3.2:3b",
+                    size_bytes=2 * GIB,
+                    size_vram_bytes=2 * GIB,
+                    context_length=4096,
+                )
+            ],
+            model_info={
+                "license": "text",
+                "details": {"family": "llama"},
+                "model_info": llama_info(),
+            },
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+        )
+        self.assertEqual(report.model_info, llama_info())
+        self.assertIsNotNone(report.kv_estimates[4096])
+        self.assertNotIn("context_pressure", finding_codes(report))
+        self.assertIn("context_fits", finding_codes(report))
 
     def test_ollama_unreachable(self) -> None:
         client = FakeClient(error="connection refused")
@@ -357,7 +384,7 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
                 gpu_csv="NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n"
             ),
             environment={},
-            wddm_memory=self.make_wddm(2.0, 1.5),
+            wddm_memory=self.make_wddm(4.0, 1.5),
         )
         codes = finding_codes(report)
         self.assertIn("context_pressure", codes)
@@ -366,7 +393,7 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
         self.assertIn("wddm_shared_memory", codes)
         self.assertTrue(any(f.severity == "warn" for f in report.findings if f.code == "wddm_desktop_usage"))
         data = report.to_dict()
-        self.assertEqual(data["wddm"]["primary_adapter"]["dedicated_usage_gib"], 2.0)
+        self.assertEqual(data["wddm"]["primary_adapter"]["dedicated_usage_gib"], 4.0)
         self.assertEqual(data["wddm"]["processes"][0]["process_name"], "chrome")
 
     def test_small_wddm_usage_is_info(self) -> None:

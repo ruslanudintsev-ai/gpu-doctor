@@ -447,7 +447,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            timeout = _resolve_timeout(args.timeout, config, 3.0)
+            timeout = _resolve_timeout(
+                args.timeout, config, 120.0 if args.benchmark else 3.0
+            )
             host = _resolve_host(args.host, config, "ollama")
             nvidia_smi = _resolve_nvidia_smi(args.nvidia_smi, config)
             llama_host = (

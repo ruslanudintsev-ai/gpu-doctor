@@ -34,6 +34,7 @@ from .schema import SCHEMA_VERSION
 from .windows import (
     GpuEventInfo,
     WddmMemoryInfo,
+    available_for_model_bytes,
     effective_free_vram_bytes,
     is_ollama_related_process,
     query_gpu_reset_events,
@@ -350,7 +351,11 @@ def _add_model_findings(
 
     model_info: Optional[Dict[str, Any]] = None
     try:
-        model_info = client.show(selected)
+        show_response = client.show(selected)
+        if isinstance(show_response, dict) and isinstance(show_response.get("model_info"), dict):
+            model_info = show_response["model_info"]
+        else:
+            model_info = show_response
     except OllamaError as exc:
         findings.append(
             Finding(
@@ -430,11 +435,22 @@ def _add_model_findings(
             )
         )
 
-    if model_info and free_bytes and weights_bytes and contexts:
+    running_selected = None
+    if selected:
+        for running_model in running:
+            if models_match(running_model.name, selected):
+                running_selected = running_model
+                break
+    available_bytes = available_for_model_bytes(
+        gpus,
+        free_bytes,
+        running_selected.size_vram_bytes if running_selected is not None else 0,
+    )
+    if model_info and available_bytes and weights_bytes and contexts:
         reference = max(int(context) for context in contexts)
         reference_est = kv_estimates.get(reference)
         if reference_est is not None:
-            budget = free_bytes * 0.92
+            budget = available_bytes * 0.90
             required = weights_bytes + reference_est.total_bytes
             if required > budget:
                 fitting = [
@@ -459,10 +475,10 @@ def _add_model_findings(
                         "warn",
                         "context_pressure",
                         (
-                            f"Context {reference} may exceed free VRAM for {selected}: "
+                            f"Context {reference} may exceed usable VRAM for {selected}: "
                             f"{reference_est.gib:.2f} GiB estimated KV cache + "
                             f"{weights_bytes / GIB:.2f} GiB weights vs "
-                            f"{free_bytes / GIB:.2f} GiB free."
+                            f"{available_bytes / GIB:.2f} GiB usable."
                         ),
                         advice,
                     )
@@ -473,10 +489,10 @@ def _add_model_findings(
                         "ok",
                         "context_fits",
                         (
-                            f"Estimated memory at context {reference} fits in free VRAM "
+                            f"Estimated memory at context {reference} fits usable VRAM "
                             f"({reference_est.gib:.2f} GiB KV cache + "
                             f"{weights_bytes / GIB:.2f} GiB weights vs "
-                            f"{free_bytes / GIB:.2f} GiB free)."
+                            f"{available_bytes / GIB:.2f} GiB usable)."
                         ),
                     )
                 )
@@ -985,6 +1001,7 @@ def scan(
                 if models_match(loaded.name, selected_model) and loaded.offload_ratio is not None:
                     loaded_fully = loaded.fully_on_gpu
                     break
+            running = refreshed
             findings.append(
                 diagnose_speed(benchmark_result.tokens_per_second, fully_on_gpu=loaded_fully)
             )
