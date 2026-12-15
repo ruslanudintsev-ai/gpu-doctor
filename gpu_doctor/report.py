@@ -6,7 +6,7 @@ from typing import List
 
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
-from .tune import TuneResult
+from .tune import LlamaCppTuneResult, TuneResult
 
 SEVERITY_LABELS = {
     "error": "ERROR",
@@ -195,6 +195,70 @@ def format_tune(result: TuneResult) -> str:
                 f"  Run it with `ollama run {result.applied_model}`; "
                 f"remove with `ollama rm {result.applied_model}`."
             )
+
+    if result.notes:
+        lines.append("Notes:")
+        for note in result.notes:
+            lines.append(f"  - {note}")
+    return "\n".join(lines)
+
+
+def format_llama_cpp_tune(result: LlamaCppTuneResult) -> str:
+    lines: List[str] = ["llama.cpp Tune", "================"]
+    lines.append(f"Server: {result.host} ({result.model})")
+    current = []
+    if result.n_ctx_current is not None:
+        current.append(f"n_ctx={result.n_ctx_current}")
+    if result.total_slots is not None:
+        current.append(f"slots={result.total_slots}")
+    if current:
+        lines.append("Current: " + ", ".join(current))
+    if result.free_vram_gib is not None:
+        lines.append(f"Free VRAM: {result.free_vram_gib:.2f} GiB")
+    if result.weights_gib is not None:
+        lines.append(f"Model weights: {result.weights_gib:.2f} GiB")
+    if result.kv_per_1k_tokens_gib is not None:
+        lines.append(f"KV cache (f16) per 1k tokens: {result.kv_per_1k_tokens_gib:.3f} GiB")
+
+    if result.candidates:
+        lines.append("")
+        lines.append(f"{'ctx_size':>8}  {'KV f16':>10}  {'est total':>10}  {'fits':>5}")
+        for candidate in result.candidates:
+            kv = (
+                f"{candidate.kv_cache_gib:.2f} GiB"
+                if candidate.kv_cache_gib is not None
+                else "unknown"
+            )
+            total = (
+                f"{candidate.estimated_total_gib:.2f} GiB"
+                if candidate.estimated_total_gib is not None
+                else "unknown"
+            )
+            if candidate.fits_vram is True:
+                fits = "yes"
+            elif candidate.fits_vram is False:
+                fits = "no"
+            else:
+                fits = "?"
+            lines.append(f"{candidate.ctx_size:>8}  {kv:>10}  {total:>10}  {fits:>5}")
+
+    if result.benchmark is not None:
+        lines.append(format_benchmark(result.benchmark))
+
+    if result.recommended_ctx_size is not None:
+        parallel = result.recommended_parallel or 1
+        lines.append(
+            f"Recommended: --ctx-size {result.recommended_ctx_size} --parallel {parallel}"
+        )
+    elif result.recommended_parallel is not None:
+        lines.append(f"Recommended: --parallel {result.recommended_parallel}")
+    else:
+        lines.append("Recommended: none")
+
+    if result.current_fits_vram is True:
+        lines.append("Current settings fit the estimated free VRAM.")
+    elif result.current_fits_vram is False:
+        lines.append("Current settings may exceed the estimated free VRAM.")
 
     if result.notes:
         lines.append("Notes:")

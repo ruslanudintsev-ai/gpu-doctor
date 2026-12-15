@@ -12,8 +12,13 @@ from .benchmark import run_benchmark, run_llama_cpp_benchmark
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
-from .report import format_benchmark, format_report, format_tune
-from .tune import apply_tune, tune
+from .report import (
+    format_benchmark,
+    format_llama_cpp_tune,
+    format_report,
+    format_tune,
+)
+from .tune import apply_tune, tune, tune_llama_cpp
 
 
 def parse_contexts(raw: str) -> List[int]:
@@ -103,7 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
         "tune",
         help="Benchmark candidate context sizes and recommend one that fits VRAM.",
     )
-    tune_parser.add_argument("--host", default=DEFAULT_HOST, help="Ollama API base URL")
+    tune_parser.add_argument(
+        "--backend",
+        choices=["ollama", "llama-cpp"],
+        default="ollama",
+        help="Runtime to tune (default: ollama)",
+    )
+    tune_parser.add_argument(
+        "--host",
+        default=None,
+        help="Server base URL (default depends on --backend)",
+    )
     tune_parser.add_argument("--model", default=None, help="Model name to tune")
     tune_parser.add_argument("--nvidia-smi", default="nvidia-smi", help="Path to nvidia-smi")
     tune_parser.add_argument(
@@ -112,7 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated context sizes to compare",
     )
     tune_parser.add_argument("--tokens", type=int, default=32, help="Tokens to generate per context")
-    tune_parser.add_argument("--timeout", type=float, default=300.0, help="Ollama request timeout")
+    tune_parser.add_argument("--timeout", type=float, default=300.0, help="Server request timeout")
     tune_parser.add_argument(
         "--apply",
         action="store_true",
@@ -224,7 +239,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print("Error: --tokens must be positive.", file=sys.stderr)
                 return 2
             contexts = parse_contexts(args.contexts)
-            client = OllamaClient(args.host, timeout=args.timeout)
+            if args.backend == "llama-cpp":
+                if args.apply or args.name:
+                    print(
+                        "Error: --apply/--name are only supported with --backend ollama.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                host = args.host or DEFAULT_LLAMA_HOST
+                llama_client = LlamaCppClient(host, timeout=args.timeout)
+                llama_result = tune_llama_cpp(
+                    llama_client,
+                    contexts=contexts,
+                    tokens=args.tokens,
+                    nvidia_smi_executable=args.nvidia_smi,
+                )
+                if args.json:
+                    print(
+                        json.dumps(llama_result.to_dict(), ensure_ascii=False, indent=2)
+                    )
+                else:
+                    print(format_llama_cpp_tune(llama_result))
+                return 0
+            host = args.host or DEFAULT_HOST
+            client = OllamaClient(host, timeout=args.timeout)
             result = tune(
                 client,
                 model=args.model,
