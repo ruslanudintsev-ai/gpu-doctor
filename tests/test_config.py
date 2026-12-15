@@ -66,7 +66,7 @@ class ConfigCliTests(unittest.TestCase):
             "gpu_doctor.cli.scan"
         ) as scan_mock:
             out = io.StringIO()
-            scan_mock.return_value = mock.Mock(to_dict=lambda: {})
+            scan_mock.return_value = mock.Mock(to_dict=lambda redact=False: {})
             with contextlib.redirect_stdout(out):
                 code = main(["scan", "--benchmark", "--json"])
         self.assertEqual(code, 0)
@@ -84,7 +84,7 @@ class ConfigCliTests(unittest.TestCase):
         with mock.patch("gpu_doctor.cli.load_config", return_value=config), mock.patch(
             "gpu_doctor.cli.scan"
         ) as scan_mock:
-            scan_mock.return_value = mock.Mock(to_dict=lambda: {})
+            scan_mock.return_value = mock.Mock(to_dict=lambda redact=False: {})
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = main(

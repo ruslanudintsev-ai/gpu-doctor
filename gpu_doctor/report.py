@@ -17,7 +17,7 @@ SEVERITY_LABELS = {
 }
 
 
-def format_report(report: ScanReport) -> str:
+def format_report(report: ScanReport, redact: bool = False) -> str:
     lines: List[str] = ["GPU Doctor Report", "================="]
 
     if report.gpus:
@@ -38,8 +38,9 @@ def format_report(report: ScanReport) -> str:
     if report.processes:
         lines.append("GPU processes:")
         for proc in report.processes:
+            label = "<redacted>" if redact else proc.process_name
             lines.append(
-                f"  pid {proc.pid}: {proc.process_name} ({proc.used_memory_gib:.2f} GiB)"
+                f"  pid {proc.pid}: {label} ({proc.used_memory_gib:.2f} GiB)"
             )
 
     if report.wddm is not None and report.wddm.primary_adapter is not None:
@@ -54,7 +55,7 @@ def format_report(report: ScanReport) -> str:
         if top_processes:
             lines.append("  Top GPU processes:")
             for proc in top_processes:
-                label = proc.process_name or "unknown"
+                label = "<redacted>" if redact else (proc.process_name or "unknown")
                 lines.append(
                     f"    {label} (pid {proc.pid}): "
                     f"{proc.dedicated_usage_gib:.2f} GiB dedicated, "
@@ -62,13 +63,19 @@ def format_report(report: ScanReport) -> str:
                 )
 
     if report.ollama_version:
-        lines.append(f"Ollama: {report.ollama_version} at {report.ollama_host}")
+        host_display = "<redacted>" if redact else report.ollama_host
+        lines.append(f"Ollama: {report.ollama_version} at {host_display}")
     else:
-        lines.append(f"Ollama: not reachable at {report.ollama_host}")
+        host_display = "<redacted>" if redact else report.ollama_host
+        lines.append(f"Ollama: not reachable at {host_display}")
 
     if report.llama_cpp is not None:
         llama = report.llama_cpp
-        lines.append(f"llama.cpp: {llama.host} ({llama.display_name})")
+        host_display = "<redacted>" if redact else llama.host
+        model_display = (
+            (llama.model_alias or "llama.cpp model") if redact else llama.display_name
+        )
+        lines.append(f"llama.cpp: {host_display} ({model_display})")
         details: List[str] = []
         if llama.n_ctx is not None:
             details.append(f"n_ctx={llama.n_ctx}")
@@ -111,7 +118,8 @@ def format_report(report: ScanReport) -> str:
     if report.environment:
         lines.append("Environment overrides:")
         for key in sorted(report.environment):
-            lines.append(f"  {key}={report.environment[key]}")
+            value = "<redacted>" if redact else report.environment[key]
+            lines.append(f"  {key}={value}")
 
     if report.benchmark is not None:
         lines.append(format_benchmark(report.benchmark))
