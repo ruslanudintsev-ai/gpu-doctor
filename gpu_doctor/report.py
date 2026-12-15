@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List
 
 from .benchmark import BenchmarkResult
 from .diagnose import ScanReport
@@ -150,6 +150,38 @@ def format_benchmark(result: BenchmarkResult) -> str:
         lines.append("  speed: unknown")
     else:
         lines.append(f"  speed: {result.tokens_per_second:.1f} tok/s")
+    if result.runs > 1 and result.median_tokens_per_second is not None:
+        minimum = result.min_tokens_per_second or result.median_tokens_per_second
+        maximum = result.max_tokens_per_second or result.median_tokens_per_second
+        lines.append(
+            f"  runs: {result.runs} (median {result.median_tokens_per_second:.1f}, "
+            f"min {minimum:.1f}, max {maximum:.1f} tok/s)"
+        )
+    return "\n".join(lines)
+
+
+def format_comparison(comparison: Dict[str, Any]) -> str:
+    lines: List[str] = ["Comparison with baseline", "========================"]
+    findings = comparison.get("findings") or {}
+    for label, key in (
+        ("Added findings", "added"),
+        ("Resolved findings", "resolved"),
+        ("Persisted findings", "persisted"),
+    ):
+        values = findings.get(key) or []
+        lines.append(f"{label}: " + (", ".join(str(item) for item in values) or "none"))
+    gpu = comparison.get("gpu") or {}
+    if gpu.get("memory_free_mib_delta") is not None:
+        lines.append(f"Free VRAM change: {gpu['memory_free_mib_delta']:+.1f} MiB")
+    if gpu.get("memory_used_mib_delta") is not None:
+        lines.append(f"Used VRAM change: {gpu['memory_used_mib_delta']:+.1f} MiB")
+    benchmark = comparison.get("benchmark") or {}
+    if benchmark.get("delta_tokens_per_second") is not None:
+        lines.append(
+            f"Benchmark speed change: {benchmark['delta_tokens_per_second']:+.2f} tok/s "
+            f"({benchmark.get('baseline_tokens_per_second')} -> "
+            f"{benchmark.get('current_tokens_per_second')})"
+        )
     return "\n".join(lines)
 
 

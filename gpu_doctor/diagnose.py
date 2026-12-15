@@ -20,6 +20,7 @@ from .gpu import (
 from .kv import KvCacheEstimate, estimate_kv_cache
 from .llama_cpp import LlamaCppInfo, probe_llama_cpp
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
+from .schema import SCHEMA_VERSION
 from .windows import (
     WddmMemoryInfo,
     effective_free_vram_bytes,
@@ -89,6 +90,7 @@ class ScanReport:
             llama_cpp["model_path"] = "<redacted>"
             llama_cpp["model"] = self.llama_cpp.model_alias or "<redacted>" if self.llama_cpp else "<redacted>"
         return {
+            "schema_version": SCHEMA_VERSION,
             "gpu": {
                 "detected": bool(self.gpus),
                 "error": self.gpu_error,
