@@ -32,7 +32,7 @@ def make_report() -> ScanReport:
         gpu_error=None,
         ollama_host="http://192.168.1.5:11434",
         ollama_version="0.40.21",
-        ollama_error=None,
+        ollama_error="Cannot reach Ollama at http://192.168.1.5:11434: connection refused",
         running=[
             RunningModel(
                 name="llama3.2:3b",
@@ -49,8 +49,8 @@ def make_report() -> ScanReport:
             Finding(
                 "warn",
                 "partial_cpu_offload",
-                "Bad <script>alert(1)</script> & stuff",
-                ["Do <b>this</b>"],
+                "Bad <script>alert(1)</script> & stuff at http://192.168.1.5:11434",
+                ["Do <b>this</b>", "Docs: https://example.com/ollama"],
             )
         ],
         cuda_version="12.8",
@@ -109,6 +109,8 @@ class HtmlReportTests(unittest.TestCase):
         self.assertIn("Benchmark", html)
         self.assertIn("KV cache estimates", html)
         self.assertIn("llama.cpp", html)
+        self.assertIn("Effective free VRAM", html)
+        self.assertIn("5.00 GiB", html)
 
     def test_redacted_html_hides_sensitive_values(self) -> None:
         html = render_html_report(make_report(), redact=True)
@@ -116,13 +118,20 @@ class HtmlReportTests(unittest.TestCase):
         self.assertNotIn("secretapp.exe", html)
         self.assertNotIn("C:\\Users\\secret", html)
         self.assertNotIn("127.0.0.1:8080", html)
+        self.assertNotIn("example.com", html)
         self.assertIn("http://&lt;redacted&gt;", html)
         self.assertIn("qwen2.5", html)
+        self.assertIn("1 process(es)", html)
 
     def test_redacted_dict_and_text(self) -> None:
         report = make_report()
         data = report.to_dict(redact=True)
         self.assertEqual(data["ollama"]["host"], "http://<redacted>")
+        self.assertNotIn("192.168.1.5", data["ollama"]["error"])
+        self.assertIn("http://<redacted>", data["ollama"]["error"])
+        self.assertNotIn("192.168.1.5", data["findings"][0]["message"])
+        self.assertNotIn("example.com", data["findings"][0]["advice"][1])
+        self.assertEqual(data["effective_free_vram_gib"], 5.0)
         self.assertEqual(data["environment"]["OLLAMA_MODELS"], "<redacted>")
         self.assertEqual(data["llama_cpp"]["model_path"], "<redacted>")
         self.assertEqual(data["llama_cpp"]["host"], "http://<redacted>")
@@ -132,11 +141,14 @@ class HtmlReportTests(unittest.TestCase):
         self.assertNotIn("192.168.1.5", text)
         self.assertNotIn("secretapp.exe", text)
         self.assertNotIn("C:\\Users\\secret", text)
+        self.assertNotIn("example.com", text)
         self.assertIn("<redacted>", text)
+        self.assertIn("Effective free VRAM: 5.00 GiB", text)
 
         normal_text = format_report(report)
         self.assertIn("192.168.1.5", normal_text)
         self.assertIn("secretapp.exe", normal_text)
+        self.assertIn("example.com", normal_text)
 
 
 if __name__ == "__main__":

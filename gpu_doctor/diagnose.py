@@ -6,7 +6,6 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
-from urllib.parse import urlparse
 
 from .benchmark import BenchmarkResult, run_benchmark
 from .env import inspect_environment
@@ -30,6 +29,7 @@ from .openai_compat import (
     OpenAICompatInfo,
     probe_openai_compat,
 )
+from .redaction import redact_url, redact_urls
 from .schema import SCHEMA_VERSION
 from .windows import (
     GpuEventInfo,
@@ -55,12 +55,16 @@ class Finding:
     message: str
     advice: List[str] = field(default_factory=list)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, redact: bool = False) -> Dict[str, Any]:
         return {
             "severity": self.severity,
             "code": self.code,
-            "message": self.message,
-            "advice": list(self.advice),
+            "message": redact_urls(self.message) if redact else self.message,
+            "advice": (
+                [redact_urls(item) for item in self.advice]
+                if redact
+                else list(self.advice)
+            ),
         }
 
 
@@ -88,7 +92,18 @@ class ScanReport:
     vllm: Optional[OpenAICompatInfo] = None
 
     def to_dict(self, redact: bool = False) -> Dict[str, Any]:
+        effective_bytes = effective_free_vram_bytes(self.gpus, self.wddm)
+        effective_free_gib = (
+            round(effective_bytes / (1024.0 ** 3), 2)
+            if effective_bytes is not None
+            else None
+        )
         ollama_host = _redact_url(self.ollama_host) if redact else self.ollama_host
+        ollama_error = (
+            redact_urls(self.ollama_error)
+            if redact and self.ollama_error
+            else self.ollama_error
+        )
         processes = [
             {
                 "pid": proc.pid,
@@ -114,6 +129,7 @@ class ScanReport:
             vllm["host"] = _redact_url(vllm.get("host", ""))
         return {
             "schema_version": SCHEMA_VERSION,
+            "effective_free_vram_gib": effective_free_gib,
             "gpu": {
                 "detected": bool(self.gpus),
                 "error": self.gpu_error,
@@ -133,7 +149,7 @@ class ScanReport:
             "ollama": {
                 "host": ollama_host,
                 "version": self.ollama_version,
-                "error": self.ollama_error,
+                "error": ollama_error,
             },
             "models": {
                 "selected": self.selected_model,
@@ -164,15 +180,14 @@ class ScanReport:
             "lmstudio": lmstudio,
             "vllm": vllm,
             "gpu_events": self.gpu_events.to_dict() if self.gpu_events is not None else None,
-            "findings": [finding.to_dict() for finding in self.findings],
+            "findings": [
+                finding.to_dict(redact=redact) for finding in self.findings
+            ],
         }
 
 
 def _redact_url(url: str) -> str:
-    parsed = urlparse(url or "")
-    if parsed.scheme and parsed.netloc:
-        return f"{parsed.scheme}://<redacted>"
-    return "<redacted>"
+    return redact_url(url)
 
 
 def _normalise_model_name(name: str) -> str:

@@ -17,6 +17,7 @@ Top-level keys:
 | Key | Description |
 |---|---|
 | `schema_version` | `1` |
+| `effective_free_vram_gib` | effective free VRAM after nvidia-smi/WDDM accounting, or `null` |
 | `gpu` | `detected`, `error`, `devices[]`, `processes[]` |
 | `ollama` | `host`, `version`, `error` |
 | `models` | `selected`, `running[]`, `installed[]`, `metadata_present` |
