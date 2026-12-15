@@ -19,7 +19,12 @@ from .gpu import (
 from .kv import KvCacheEstimate, estimate_kv_cache
 from .llama_cpp import LlamaCppInfo, probe_llama_cpp
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
-from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
+from .windows import (
+    WddmMemoryInfo,
+    effective_free_vram_bytes,
+    is_ollama_related_process,
+    query_wddm_memory,
+)
 
 DEFAULT_CONTEXTS = (2048, 4096, 8192, 16384)
 GIB = 1024.0 ** 3
@@ -431,6 +436,7 @@ def _add_wddm_findings(
 def _add_llama_cpp_findings(
     llama_info: Optional[LlamaCppInfo],
     findings: List[Finding],
+    free_bytes: Optional[int] = None,
 ) -> None:
     if llama_info is None:
         return
@@ -465,6 +471,74 @@ def _add_llama_cpp_findings(
                 [
                     "For single-user local inference start llama-server with `--parallel 1` "
                     "to avoid multiplying KV-cache memory."
+                ],
+            )
+        )
+    if (
+        llama_info.model_size_bytes is not None
+        and free_bytes is not None
+        and llama_info.model_size_bytes > free_bytes
+    ):
+        findings.append(
+            Finding(
+                "warn",
+                "llama_cpp_model_larger_than_vram",
+                (
+                    f"llama.cpp model {llama_info.display_name} "
+                    f"({llama_info.model_size_bytes / GIB:.2f} GiB) is larger than estimated free VRAM "
+                    f"({free_bytes / GIB:.2f} GiB). It may spill layers to CPU."
+                ),
+                [
+                    "Use a smaller quantization/model or free GPU memory.",
+                    "Review `--n-gpu-layers` and `--ctx-size` when starting llama-server.",
+                ],
+            )
+        )
+
+
+def _add_process_attribution_findings(
+    wddm: Optional[WddmMemoryInfo],
+    findings: List[Finding],
+) -> None:
+    if wddm is None:
+        return
+    primary_processes = wddm.primary_processes
+    if not primary_processes:
+        return
+    ollama_processes = [proc for proc in primary_processes if is_ollama_related_process(proc)]
+    if ollama_processes:
+        dedicated = sum(proc.dedicated_usage_gib for proc in ollama_processes)
+        shared = sum(proc.shared_usage_gib for proc in ollama_processes)
+        labels = sorted({proc.process_name or f"pid {proc.pid}" for proc in ollama_processes})
+        findings.append(
+            Finding(
+                "info",
+                "ollama_vram_process",
+                (
+                    f"Ollama/llama.cpp processes use {dedicated:.2f} GiB dedicated and "
+                    f"{shared:.2f} GiB shared GPU memory ({', '.join(labels)})."
+                ),
+            )
+        )
+    competitors = [
+        proc
+        for proc in primary_processes
+        if not is_ollama_related_process(proc) and proc.dedicated_usage_gib >= 0.5
+    ]
+    if competitors:
+        top = max(competitors, key=lambda proc: proc.dedicated_usage_bytes)
+        label = top.process_name or "unknown"
+        findings.append(
+            Finding(
+                "warn",
+                "gpu_process_competition",
+                (
+                    f"{label} (pid {top.pid}) is using {top.dedicated_usage_gib:.2f} GiB "
+                    "dedicated GPU memory, competing with local models for VRAM."
+                ),
+                [
+                    "Close or limit GPU-heavy applications before loading a larger model.",
+                    "Rerun `gpu-doctor scan` afterwards to verify the recovered VRAM headroom.",
                 ],
             )
         )
@@ -599,7 +673,8 @@ def scan(
 
     _add_environment_findings(env_overrides, findings)
     _add_wddm_findings(gpus, wddm, findings)
-    _add_llama_cpp_findings(llama_info, findings)
+    _add_process_attribution_findings(wddm, findings)
+    _add_llama_cpp_findings(llama_info, findings, free_bytes)
 
     return ScanReport(
         gpus=gpus,

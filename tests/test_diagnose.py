@@ -9,7 +9,12 @@ from gpu_doctor.diagnose import ScanReport, diagnose_speed, scan
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
 from gpu_doctor.report import format_report
-from gpu_doctor.windows import GpuAdapterMemory, GpuProcessMemory, WddmMemoryInfo
+from gpu_doctor.windows import (
+    GpuAdapterMemory,
+    GpuProcessMemory,
+    WddmMemoryInfo,
+    is_ollama_related_process,
+)
 
 GIB = 1024 ** 3
 GPU_CSV = "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n"
@@ -322,7 +327,7 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
         process = GpuProcessMemory(
             pid=1234,
             process_name="chrome",
-            dedicated_usage_bytes=int(0.5 * GIB),
+            dedicated_usage_bytes=int(0.25 * GIB),
             shared_usage_bytes=int(0.25 * GIB),
             adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
         )
@@ -398,6 +403,93 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
         self.assertIn("Windows GPU memory (WDDM):", text)
         self.assertIn("chrome (pid 1234)", text)
         self.assertIn("dedicated: 0.44 GiB", text)
+
+    def test_process_attribution_and_competition(self) -> None:
+        adapter = GpuAdapterMemory(
+            name="luid_0x00000000_0x0000D6B0_phys_0",
+            dedicated_usage_bytes=int(2.0 * GIB),
+            shared_usage_bytes=int(0.2 * GIB),
+            total_committed_bytes=int(2.2 * GIB),
+        )
+        processes = [
+            GpuProcessMemory(
+                pid=100,
+                process_name="ollama",
+                dedicated_usage_bytes=int(0.8 * GIB),
+                shared_usage_bytes=int(0.1 * GIB),
+                adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
+            ),
+            GpuProcessMemory(
+                pid=200,
+                process_name="chrome",
+                dedicated_usage_bytes=int(0.75 * GIB),
+                shared_usage_bytes=int(0.3 * GIB),
+                adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
+            ),
+        ]
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=WddmMemoryInfo(adapters=[adapter], processes=processes),
+        )
+        codes = finding_codes(report)
+        self.assertIn("ollama_vram_process", codes)
+        self.assertIn("gpu_process_competition", codes)
+        ollama = next(f for f in report.findings if f.code == "ollama_vram_process")
+        competitor = next(f for f in report.findings if f.code == "gpu_process_competition")
+        self.assertIn("ollama", ollama.message)
+        self.assertIn("0.80 GiB", ollama.message)
+        self.assertIn("chrome (pid 200)", competitor.message)
+        self.assertEqual(competitor.severity, "warn")
+
+    def test_small_non_ollama_process_is_not_competition(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=self.make_wddm(0.44, 0.83),
+        )
+        self.assertNotIn("gpu_process_competition", finding_codes(report))
+        self.assertNotIn("ollama_vram_process", finding_codes(report))
+
+    def test_llama_cpp_model_larger_than_vram_warns(self) -> None:
+        client = FakeClient(error="connection refused")
+        llama_info = LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="big-model",
+            n_ctx=8192,
+            model_size_bytes=8 * GIB,
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(
+                gpu_csv="NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n"
+            ),
+            environment={},
+            llama_cpp=llama_info,
+        )
+        self.assertIn("llama_cpp_model_larger_than_vram", finding_codes(report))
+
+    def test_llama_cpp_model_fits_has_no_vram_warning(self) -> None:
+        client = FakeClient(error="connection refused")
+        llama_info = LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="small-model",
+            n_ctx=4096,
+            model_size_bytes=2 * GIB,
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(
+                gpu_csv="NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n"
+            ),
+            environment={},
+            llama_cpp=llama_info,
+        )
+        self.assertNotIn("llama_cpp_model_larger_than_vram", finding_codes(report))
 
 
 class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):

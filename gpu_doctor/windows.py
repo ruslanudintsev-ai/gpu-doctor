@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 BYTES_PER_GIB = 1024.0 ** 3
 _LUID_RE = re.compile(r"(luid_0x[0-9A-Fa-f]+_0x[0-9A-Fa-f]+_phys_\d+)")
 _PID_RE = re.compile(r"^pid_(\d+)_")
+OLLAMA_PROCESS_HINTS = ("ollama", "llama-server", "llama_server", "llama.cpp")
 
 WDDM_QUERY_SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
@@ -225,6 +226,12 @@ def query_wddm_memory(
     except json.JSONDecodeError:
         return None
     return parse_wddm_memory(payload)
+
+
+def is_ollama_related_process(process: GpuProcessMemory) -> bool:
+    """Best-effort classification of Ollama/llama.cpp processes by name."""
+    name = (process.process_name or "").lower()
+    return any(hint in name for hint in OLLAMA_PROCESS_HINTS)
 
 
 def effective_free_vram_bytes(

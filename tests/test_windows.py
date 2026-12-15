@@ -9,6 +9,7 @@ from gpu_doctor.windows import (
     GpuAdapterMemory,
     WddmMemoryInfo,
     effective_free_vram_bytes,
+    is_ollama_related_process,
     parse_wddm_memory,
     query_wddm_memory,
 )
@@ -155,6 +156,21 @@ class QueryWddmTests(unittest.TestCase):
             raise FileNotFoundError("powershell")
 
         self.assertIsNone(query_wddm_memory(runner=missing_runner, platform="win32"))
+
+
+class ProcessClassificationTests(unittest.TestCase):
+    def test_ollama_related_names(self) -> None:
+        from gpu_doctor.windows import GpuProcessMemory
+
+        def proc(name: str) -> GpuProcessMemory:
+            return GpuProcessMemory(
+                pid=1, process_name=name, dedicated_usage_bytes=0, shared_usage_bytes=0
+            )
+
+        for name in ("ollama", "Ollama.exe", "llama-server", "llama_server", "llama.cpp-runner"):
+            self.assertTrue(is_ollama_related_process(proc(name)), name)
+        for name in ("chrome", "dwm", "python", ""):
+            self.assertFalse(is_ollama_related_process(proc(name)), name)
 
 
 class EffectiveFreeTests(unittest.TestCase):
