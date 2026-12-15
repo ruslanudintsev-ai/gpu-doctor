@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify required repository files
+        run: |
+          for f in README.md AGENTS.md LICENSE .gitignore .gitattributes; do
+            test -f "$f" || { echo "Missing required file: $f"; exit 1; }
+          done
+          echo "Scaffold checks passed."
