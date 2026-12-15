@@ -23,7 +23,7 @@ No third-party Python dependencies; requires Python 3.9+. On tagged releases
 and attaches them to the GitHub Release.
 
 Docs: [diagnostic rules](docs/RULES.md) · [JSON schema](docs/JSON_SCHEMA.md) ·
-[roadmap](ROADMAP.md) · [contributing](CONTRIBUTING.md) ·
+[machine-readable schemas](schema/) · [roadmap](ROADMAP.md) · [contributing](CONTRIBUTING.md) ·
 [docs site](https://ruslanudintsev-ai.github.io/gpu-doctor/)
 
 ## Usage
@@ -167,7 +167,7 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 
 ## Status
 
-v0.2 is complete: GPU/Ollama/llama.cpp scanning, benchmarking with repeated-run statistics, `tune` for both runtimes (including `--apply` for Ollama), offline `fit` planning, Windows WDDM telemetry and process attribution, HTML reports with redaction, baseline comparison, JSON config, shell completion, a documented rules catalog and replayable regression fixtures. See [ROADMAP.md](ROADMAP.md) for v0.3 and v1.0 plans.
+v0.3 is complete: GPU/Ollama/llama.cpp scanning, runtime and log diagnostics (multi-model pressure, context-limit checks, registry env, opt-in log scan), Windows WDDM telemetry with command lines and GPU reset event checks, benchmarking with repeated-run statistics, `tune` for both runtimes (including `--apply` for Ollama), offline `fit` planning, HTML reports with redaction, baseline comparison, CI fail modes, generated environment fix scripts, JSON config, shell completion, a documented rules catalog, JSON Schema files and replayable regression fixtures. See [ROADMAP.md](ROADMAP.md) for v1.0 plans.
 
 ## Development
 

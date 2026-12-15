@@ -4,6 +4,12 @@ Every JSON document produced by `gpu-doctor` contains a top-level integer
 `schema_version` (currently `1`). Consumers should check this field before
 parsing; backwards-incompatible changes bump it.
 
+Machine-readable JSON Schema (draft 2020-12) files live in `schema/`:
+`schema/scan-report.schema.json`, `schema/benchmark-output.schema.json`,
+`schema/rules-output.schema.json`, `schema/fit-output.schema.json` and
+`schema/tune-output.schema.json`. `gpu_doctor/schema_check.py` provides a small
+stdlib validator used by the test suite.
+
 ## `scan --json`
 
 Top-level keys:
@@ -20,8 +26,10 @@ Top-level keys:
 | `benchmark` | benchmark result object or `null` |
 | `wddm` | Windows GPU memory telemetry or `null` |
 | `llama_cpp` | llama.cpp server metadata or `null` |
+| `gpu_events` | Windows GPU driver reset/timeout events (with `--gpu-events`) or `null` |
 | `findings` | array of `{severity, code, message, advice[]}` |
 | `comparison` | present only with `--compare`; see below |
+| `env_fix` | present only with `--export-env`; shell, env map, script text, path |
 
 With `--redact`, hosts become `scheme://<redacted>`, model paths/env values/
 process names become `<redacted>`.

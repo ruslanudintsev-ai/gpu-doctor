@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruslanudintsev-ai.github.io/gpu-doctor/schema/rules-output.schema.json",
+  "title": "GPU Doctor rules output",
+  "type": "object",
+  "required": ["schema_version", "rules"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "severity", "category", "summary"],
+        "properties": {
+          "code": {"type": "string"},
+          "severity": {"type": "string"},
+          "category": {"type": "string"},
+          "summary": {"type": "string"}
+        }
+      }
+    }
+  }
+}

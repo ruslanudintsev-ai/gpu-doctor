@@ -1,0 +1,24 @@
+{
+  "name": "OLLAMA_MAX_LOADED_MODELS allows multiple resident models",
+  "environment": {"OLLAMA_MAX_LOADED_MODELS": "2"},
+  "installed": [
+    {"name": "llama3.2:3b", "size_bytes": 2147483648}
+  ],
+  "running": [
+    {
+      "name": "llama3.2:3b",
+      "size_bytes": 2147483648,
+      "size_vram_bytes": 2147483648,
+      "context_length": 4096
+    }
+  ],
+  "model_info": {
+    "general.architecture": "llama",
+    "llama.block_count": 32,
+    "llama.attention.head_count": 32,
+    "llama.attention.head_count_kv": 8,
+    "llama.embedding_length": 4096
+  },
+  "expected_codes": ["max_loaded_models", "model_fully_on_gpu"],
+  "absent_codes": ["multiple_loaded_models"]
+}

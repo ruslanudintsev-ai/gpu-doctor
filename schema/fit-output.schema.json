@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruslanudintsev-ai.github.io/gpu-doctor/schema/fit-output.schema.json",
+  "title": "GPU Doctor fit output",
+  "type": "object",
+  "required": ["schema_version", "free_vram_gib", "models", "notes"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "free_vram_gib": {"type": ["number", "null"]},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "model_path",
+          "model_name",
+          "weights_gib",
+          "free_vram_gib",
+          "candidates",
+          "recommended_ctx_size",
+          "fits_vram",
+          "notes"
+        ],
+        "properties": {
+          "model_path": {"type": "string"},
+          "model_name": {"type": "string"},
+          "weights_gib": {"type": ["number", "null"]},
+          "free_vram_gib": {"type": ["number", "null"]},
+          "kv_per_1k_tokens_gib": {"type": ["number", "null"]},
+          "candidates": {"type": "array"},
+          "recommended_ctx_size": {"type": ["integer", "null"]},
+          "fits_vram": {"type": ["boolean", "null"]},
+          "notes": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

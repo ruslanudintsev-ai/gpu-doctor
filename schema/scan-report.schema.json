@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruslanudintsev-ai.github.io/gpu-doctor/schema/scan-report.schema.json",
+  "title": "GPU Doctor scan report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "gpu",
+    "ollama",
+    "models",
+    "kv_cache_gib_f16",
+    "cuda_version",
+    "environment",
+    "benchmark",
+    "wddm",
+    "llama_cpp",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "gpu": {
+      "type": "object",
+      "required": ["detected", "error", "devices", "processes"],
+      "properties": {
+        "detected": {"type": "boolean"},
+        "error": {"type": ["string", "null"]},
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "memory_total_mib", "memory_used_mib", "memory_free_mib"],
+            "properties": {
+              "name": {"type": "string"},
+              "memory_total_mib": {"type": "number"},
+              "memory_used_mib": {"type": "number"},
+              "memory_free_mib": {"type": "number"},
+              "driver_version": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pid", "process_name", "used_memory_mib"],
+            "properties": {
+              "pid": {"type": "integer"},
+              "process_name": {"type": "string"},
+              "used_memory_mib": {"type": "number"}
+            }
+          }
+        }
+      }
+    },
+    "ollama": {
+      "type": "object",
+      "required": ["host", "version", "error"],
+      "properties": {
+        "host": {"type": "string"},
+        "version": {"type": ["string", "null"]},
+        "error": {"type": ["string", "null"]}
+      }
+    },
+    "models": {
+      "type": "object",
+      "required": ["selected", "running", "installed", "metadata_present"],
+      "properties": {
+        "selected": {"type": ["string", "null"]},
+        "running": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "size_bytes", "size_vram_bytes", "offload_ratio", "context_length"],
+            "properties": {
+              "name": {"type": "string"},
+              "size_bytes": {"type": "integer"},
+              "size_vram_bytes": {"type": "integer"},
+              "offload_ratio": {"type": ["number", "null"]},
+              "context_length": {"type": ["integer", "null"]}
+            }
+          }
+        },
+        "installed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "size_bytes"],
+            "properties": {
+              "name": {"type": "string"},
+              "size_bytes": {"type": "integer"}
+            }
+          }
+        },
+        "metadata_present": {"type": "boolean"}
+      }
+    },
+    "kv_cache_gib_f16": {"type": "object"},
+    "cuda_version": {"type": ["string", "null"]},
+    "environment": {"type": "object"},
+    "benchmark": {"type": ["object", "null"]},
+    "wddm": {"type": ["object", "null"]},
+    "llama_cpp": {"type": ["object", "null"]},
+    "gpu_events": {"type": ["object", "null"]},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "code", "message", "advice"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["ok", "info", "warn", "error"]},
+          "code": {"type": "string"},
+          "message": {"type": "string"},
+          "advice": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "comparison": {"type": "object"},
+    "env_fix": {"type": "object"}
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruslanudintsev-ai.github.io/gpu-doctor/schema/benchmark-output.schema.json",
+  "title": "GPU Doctor benchmark output",
+  "type": "object",
+  "required": ["schema_version", "results"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "model",
+          "num_ctx",
+          "generated_tokens",
+          "eval_duration_s",
+          "wall_time_s",
+          "tokens_per_second",
+          "runs",
+          "median_tokens_per_second",
+          "min_tokens_per_second",
+          "max_tokens_per_second",
+          "samples_tok_s"
+        ],
+        "properties": {
+          "model": {"type": "string"},
+          "num_ctx": {"type": ["integer", "null"]},
+          "generated_tokens": {"type": "integer"},
+          "eval_duration_s": {"type": "number"},
+          "wall_time_s": {"type": "number"},
+          "tokens_per_second": {"type": ["number", "null"]},
+          "runs": {"type": "integer"},
+          "median_tokens_per_second": {"type": ["number", "null"]},
+          "min_tokens_per_second": {"type": ["number", "null"]},
+          "max_tokens_per_second": {"type": ["number", "null"]},
+          "samples_tok_s": {"type": "array", "items": {"type": "number"}}
+        }
+      }
+    }
+  }
+}

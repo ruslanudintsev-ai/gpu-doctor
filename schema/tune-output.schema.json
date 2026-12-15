@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruslanudintsev-ai.github.io/gpu-doctor/schema/tune-output.schema.json",
+  "title": "GPU Doctor tune output",
+  "type": "object",
+  "required": ["schema_version", "notes"],
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "model": {"type": "string"},
+    "free_vram_gib": {"type": ["number", "null"]},
+    "weights_gib": {"type": ["number", "null"]},
+    "candidates": {"type": "array"},
+    "recommended": {"type": ["integer", "null"]},
+    "recommended_ctx_size": {"type": ["integer", "null"]},
+    "recommended_parallel": {"type": ["integer", "null"]},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "applied_model": {"type": ["string", "null"]},
+    "suggested_command": {"type": ["string", "null"]},
+    "benchmark": {"type": ["object", "null"]}
+  }
+}
