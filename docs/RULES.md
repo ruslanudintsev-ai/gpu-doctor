@@ -29,6 +29,7 @@ Severities are `ok`, `info`, `warn` and (reserved) `error`. Some rules report
 | Code | Severity | Category | Meaning |
 |---|---|---|---|
 | `gpu_not_found` | warn | gpu | `nvidia-smi` is missing, failed, or returned no GPU information. |
+| `gpu_vendor_fallback` | info | gpu | A non-NVIDIA GPU was detected through ROCm, macOS `sysctl` or Intel `xpu-smi` telemetry. |
 | `ollama_unreachable` | warn | ollama | The Ollama API is not reachable at the configured host. |
 | `no_models` | info | ollama | Ollama is running but no local models are installed. |
 | `no_model_loaded` | info | ollama | No model is currently loaded in Ollama. |

@@ -166,7 +166,7 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 
 ## Limitations
 
-- NVIDIA GPUs only for now (no AMD/Intel/Apple detection yet).
+- NVIDIA GPUs use `nvidia-smi`; best-effort AMD ROCm (`rocm-smi`), Apple Silicon unified memory (`sysctl`) and Intel (`xpu-smi`) detection falls back automatically when `nvidia-smi` is unavailable.
 - WDDM memory telemetry is Windows-only and depends on the standard GPU performance counter classes.
 - Ollama supports scan/benchmark/tune (including `--apply`); llama.cpp server supports scan metadata, benchmarking and context-size guidance via `tune --backend llama-cpp`.
 - Recommendations are heuristics, not guarantees. Treat them as a starting point for benchmarking.

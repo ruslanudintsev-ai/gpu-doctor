@@ -6,10 +6,12 @@ installation without extra dependencies.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 NVIDIA_SMI_GPU_QUERY = "name,memory.total,memory.used,memory.free,driver_version"
 NVIDIA_SMI_PROCESS_QUERY = "pid,process_name,used_memory"
@@ -30,6 +32,7 @@ class GpuInfo:
     memory_used_mib: float
     memory_free_mib: float
     driver_version: Optional[str] = None
+    vendor: str = "nvidia"
 
     @property
     def memory_total_gib(self) -> float:
@@ -173,6 +176,239 @@ def query_cuda_version(
     except NvidiaSmiError:
         return None
     return parse_cuda_version(output)
+
+
+def parse_amd_rocm_csv(output: str) -> List[Tuple[str, float, float]]:
+    """Parse ``rocm-smi --showmeminfo vram --csv`` into (device, total_mib, used_mib)."""
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    if not lines:
+        return []
+    start = 0
+    total_idx: Optional[int] = None
+    used_idx: Optional[int] = None
+    header = lines[0].lower()
+    if "device" in header or "vram" in header:
+        start = 1
+        columns = [column.strip().lower() for column in lines[0].split(",")]
+        for index, column in enumerate(columns):
+            if "total" in column and "vram" in column and "used" not in column:
+                total_idx = index
+            if "used" in column and "vram" in column:
+                used_idx = index
+    results: List[Tuple[str, float, float]] = []
+    for line in lines[start:]:
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) < 3:
+            continue
+        try:
+            total_raw = parts[total_idx if total_idx is not None else 1]
+            used_raw = parts[used_idx if used_idx is not None else 2]
+        except IndexError:
+            continue
+        match_total = _NUMBER_RE.search(total_raw)
+        match_used = _NUMBER_RE.search(used_raw)
+        if not match_total or not match_used:
+            continue
+        total_bytes = float(match_total.group(0))
+        used_bytes = float(match_used.group(0))
+        results.append((parts[0], total_bytes / (1024.0 * 1024.0), used_bytes / (1024.0 * 1024.0)))
+    return results
+
+
+def parse_amd_product_names(output: str) -> List[str]:
+    names: List[str] = []
+    for line in (output or "").splitlines():
+        match = re.search(r"Card (?:series|model):\s*(.+)", line)
+        if match:
+            name = match.group(1).strip()
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def query_amd_gpus(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    executable: str = "rocm-smi",
+    timeout: float = 5.0,
+) -> List[GpuInfo]:
+    try:
+        proc = runner(
+            [executable, "--showmeminfo", "vram", "--csv"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+    specs = parse_amd_rocm_csv(proc.stdout or "")
+    if not specs:
+        return []
+    names: List[str] = []
+    try:
+        name_proc = runner(
+            [executable, "--showproductname"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if name_proc.returncode == 0:
+            names = parse_amd_product_names(name_proc.stdout or "")
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        names = []
+    gpus: List[GpuInfo] = []
+    for index, (device, total_mib, used_mib) in enumerate(specs):
+        name = names[index] if index < len(names) else f"AMD GPU {device}"
+        gpus.append(
+            GpuInfo(
+                name=name,
+                memory_total_mib=total_mib,
+                memory_used_mib=used_mib,
+                memory_free_mib=max(0.0, total_mib - used_mib),
+                driver_version=None,
+                vendor="amd",
+            )
+        )
+    return gpus
+
+
+def query_apple_gpu(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout: float = 5.0,
+    platform: Optional[str] = None,
+) -> List[GpuInfo]:
+    plat = sys.platform if platform is None else platform
+    if plat != "darwin":
+        return []
+
+    def read_sysctl(key: str) -> Optional[str]:
+        try:
+            proc = runner(
+                ["sysctl", "-n", key],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+            return None
+        if proc.returncode != 0:
+            return None
+        value = (proc.stdout or "").strip()
+        return value if value else None
+
+    total_raw = read_sysctl("hw.memsize")
+    if not total_raw or not re.fullmatch(r"\d+", total_raw):
+        return []
+    total_bytes = float(total_raw)
+    page_raw = read_sysctl("hw.pagesize") or "16384"
+    free_raw = read_sysctl("vm.page_free_count")
+    free_bytes = total_bytes * 0.5
+    if free_raw and re.fullmatch(r"\d+", free_raw) and re.fullmatch(r"\d+", page_raw):
+        free_bytes = min(total_bytes, max(0.0, float(free_raw) * float(page_raw)))
+    mib = 1024.0 * 1024.0
+    return [
+        GpuInfo(
+            name="Apple Silicon (unified memory)",
+            memory_total_mib=total_bytes / mib,
+            memory_used_mib=(total_bytes - free_bytes) / mib,
+            memory_free_mib=free_bytes / mib,
+            driver_version=None,
+            vendor="apple",
+        )
+    ]
+
+
+def parse_intel_xpu_discovery(output: str) -> List[Tuple[str, Optional[float]]]:
+    try:
+        payload = json.loads(output or "")
+    except json.JSONDecodeError:
+        return []
+    if isinstance(payload, dict):
+        for key in ("devices", "device_list", "data"):
+            if isinstance(payload.get(key), list):
+                payload = payload[key]
+                break
+        else:
+            payload = [payload]
+    if not isinstance(payload, list):
+        return []
+    results: List[Tuple[str, Optional[float]]] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        name = str(
+            item.get("device_name")
+            or item.get("name")
+            or item.get("device_type")
+            or "Intel GPU"
+        )
+        memory_raw = (
+            item.get("memory_physical_size")
+            or item.get("physical_memory_size")
+            or item.get("total_memory")
+        )
+        memory_bytes: Optional[float] = None
+        if memory_raw is not None:
+            match = _NUMBER_RE.search(str(memory_raw))
+            if match:
+                memory_bytes = float(match.group(0))
+        results.append((name, memory_bytes))
+    return results
+
+
+def query_intel_gpus(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    executable: str = "xpu-smi",
+    timeout: float = 5.0,
+) -> List[GpuInfo]:
+    try:
+        proc = runner(
+            [executable, "discovery", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return []
+    if proc.returncode != 0:
+        return []
+    mib = 1024.0 * 1024.0
+    gpus: List[GpuInfo] = []
+    for name, memory_bytes in parse_intel_xpu_discovery(proc.stdout or ""):
+        total_mib = (memory_bytes / mib) if memory_bytes else 0.0
+        gpus.append(
+            GpuInfo(
+                name=name,
+                memory_total_mib=total_mib,
+                memory_used_mib=0.0,
+                memory_free_mib=total_mib,
+                driver_version=None,
+                vendor="intel",
+            )
+        )
+    return gpus
+
+
+def query_fallback_gpus(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout: float = 5.0,
+    platform: Optional[str] = None,
+) -> List[GpuInfo]:
+    """Best-effort detection for Apple Silicon, AMD ROCm and Intel XPU."""
+    plat = sys.platform if platform is None else platform
+    if plat == "darwin":
+        apple = query_apple_gpu(runner=runner, timeout=timeout, platform=plat)
+        if apple:
+            return apple
+    amd = query_amd_gpus(runner=runner, timeout=timeout)
+    if amd:
+        return amd
+    return query_intel_gpus(runner=runner, timeout=timeout)
 
 
 def query_gpus(
