@@ -353,13 +353,23 @@ class LlamaCppTuneTests(NoWddmMixin, unittest.TestCase):
         self.assertAlmostEqual(result.benchmark.tokens_per_second or 0, 32.0)
         self.assertTrue(any("parallel slots" in note for note in result.notes))
         self.assertTrue(any("Current n_ctx=8192" in note for note in result.notes))
+        self.assertIsNotNone(result.suggested_command)
+        assert result.suggested_command is not None
+        self.assertIn("llama-server", result.suggested_command)
+        self.assertIn("-m", result.suggested_command)
+        self.assertIn("--ctx-size 4096", result.suggested_command)
+        self.assertIn("--parallel 1", result.suggested_command)
+        self.assertIn("--host 127.0.0.1", result.suggested_command)
+        self.assertIn("--port 8080", result.suggested_command)
         data = result.to_dict()
         self.assertEqual(data["recommended_ctx_size"], 4096)
         self.assertEqual(data["benchmark"]["generated_tokens"], 16)
+        self.assertIn("--ctx-size 4096", data["suggested_command"])
 
         text = format_llama_cpp_tune(result)
         self.assertIn("llama.cpp Tune", text)
         self.assertIn("Recommended: --ctx-size 4096 --parallel 1", text)
+        self.assertIn("Suggested restart: llama-server", text)
         self.assertIn("Current settings may exceed the estimated free VRAM.", text)
 
     def test_missing_gguf_skips_kv_estimates(self) -> None:
@@ -398,6 +408,52 @@ class LlamaCppTuneTests(NoWddmMixin, unittest.TestCase):
         )
         self.assertIsNone(result.benchmark)
         self.assertTrue(any("Benchmark failed" in note for note in result.notes))
+
+    def test_healthy_benchmark_note_and_command(self) -> None:
+        info = LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="qwen2.5",
+            model_path=self.gguf_path,
+            n_ctx=2048,
+            total_slots=1,
+            model_size_bytes=2 * GIB,
+        )
+        client = FakeLlamaTuneClient(info)
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048, 4096],
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertTrue(result.current_fits_vram)
+        self.assertEqual(result.recommended_ctx_size, 4096)
+        self.assertTrue(any("current flags are reasonable" in note for note in result.notes))
+        self.assertIsNotNone(result.suggested_command)
+        assert result.suggested_command is not None
+        self.assertIn("--ctx-size 4096", result.suggested_command)
+        self.assertNotIn("--parallel", result.suggested_command)
+
+    def test_restart_command_quotes_path_with_spaces(self) -> None:
+        path_with_spaces = self.gguf_path.replace("model.gguf", "my model.gguf")
+        write_llama_gguf(path_with_spaces)
+        info = LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="qwen2.5",
+            model_path=path_with_spaces,
+            n_ctx=2048,
+            total_slots=1,
+            model_size_bytes=2 * GIB,
+        )
+        client = FakeLlamaTuneClient(info)
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048],
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertIsNotNone(result.suggested_command)
+        assert result.suggested_command is not None
+        self.assertIn('"{}"'.format(path_with_spaces), result.suggested_command)
 
 
 class TuneCliTests(NoWddmMixin, unittest.TestCase):
