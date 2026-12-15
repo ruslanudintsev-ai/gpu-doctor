@@ -44,12 +44,17 @@ gpu-doctor fit path/to/model.gguf</code></pre>
 
   <h2>Documentation</h2>
   <ul>
+    <li><a href="rules.html">Diagnostic rules (HTML)</a> · <a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/RULES.md">Markdown</a></li>
+    <li><a href="recipes.html">Recipes</a></li>
     <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/README.md">README</a></li>
-    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/RULES.md">Diagnostic rules</a></li>
-    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/JSON_SCHEMA.md">JSON output schema</a></li>
-    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/ROADMAP.md">Roadmap</a></li>
-    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/CONTRIBUTING.md">Contributing</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/JSON_SCHEMA.md">JSON output schema</a> · <a href="https://github.com/ruslanudintsev-ai/gpu-doctor/tree/main/schema">schema files</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/ROADMAP.md">Roadmap</a> · <a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/GOOD_FIRST_ISSUES.md">Good first issues</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://github.com/ruslanudintsev-ai/gpu-doctor/releases">Releases</a></li>
   </ul>
+  <h2>GitHub Action</h2>
+  <pre><code>- uses: ruslanudintsev-ai/gpu-doctor@v1
+  with:
+    args: scan --fail-on warn --html gpu-report.html --redact</code></pre>
 </main>
 </body>
 </html>

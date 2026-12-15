@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPU Doctor — Diagnostic rules</title>
+<style>
+body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background:#0b1220; color:#e6eefc; line-height:1.55; }
+main { max-width:1000px; margin:0 auto; padding:40px 24px; }
+h1 { margin:0 0 6px; font-size:32px; }
+p,td { color:#c6d3ec; }
+table { width:100%; border-collapse:collapse; margin-top:20px; background:#111c31; border:1px solid #22314f; }
+th,td { text-align:left; padding:8px 10px; border-bottom:1px solid #22314f; vertical-align:top; font-size:14px; }
+th { color:#93a4c3; background:rgba(255,255,255,.03); }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color:#9ecbff; }
+a { color:#7db4ff; }
+</style>
+</head><body><main>
+<h1>Diagnostic rules</h1>
+<p>Every finding emitted by <code>gpu-doctor scan</code> has a stable code. Machine-readable catalog: <code>gpu-doctor rules --json</code>. <a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/RULES.md">Markdown version</a>.</p>
+<table><thead><tr><th>Code</th><th>Severity</th><th>Category</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>gpu_not_found</code></td><td>warn</td><td>gpu</td><td>nvidia-smi is missing, failed, or returned no GPU information.</td></tr>
+<tr><td><code>gpu_vendor_fallback</code></td><td>info</td><td>gpu</td><td>A non-NVIDIA GPU was detected through ROCm, macOS sysctl or Intel xpu-smi telemetry.</td></tr>
+<tr><td><code>ollama_unreachable</code></td><td>warn</td><td>ollama</td><td>The Ollama API is not reachable at the configured host.</td></tr>
+<tr><td><code>no_models</code></td><td>info</td><td>ollama</td><td>Ollama is running but no local models are installed.</td></tr>
+<tr><td><code>no_model_loaded</code></td><td>info</td><td>ollama</td><td>No model is currently loaded in Ollama.</td></tr>
+<tr><td><code>model_inspection_failed</code></td><td>warn</td><td>ollama</td><td>Could not read /api/show metadata for the selected model.</td></tr>
+<tr><td><code>partial_cpu_offload</code></td><td>warn</td><td>ollama</td><td>A running model is partially offloaded from VRAM to system RAM.</td></tr>
+<tr><td><code>model_fully_on_gpu</code></td><td>ok</td><td>ollama</td><td>The running model is fully resident on the GPU.</td></tr>
+<tr><td><code>context_pressure</code></td><td>warn</td><td>ollama</td><td>Estimated KV cache plus model weights exceed effective free VRAM at the tested context.</td></tr>
+<tr><td><code>context_fits</code></td><td>ok</td><td>ollama</td><td>Estimated KV cache plus model weights fit effective free VRAM at the tested context.</td></tr>
+<tr><td><code>model_larger_than_free_vram</code></td><td>warn</td><td>ollama</td><td>Model weights alone exceed effective free VRAM, so the model will spill to RAM.</td></tr>
+<tr><td><code>benchmark_failed</code></td><td>warn</td><td>benchmark</td><td>Generation benchmark failed for the selected model.</td></tr>
+<tr><td><code>speed_unknown</code></td><td>info</td><td>speed</td><td>Generation speed could not be determined from the benchmark response.</td></tr>
+<tr><td><code>speed_slow_offload</code></td><td>warn</td><td>speed</td><td>Generation is slow while part of the model is running on CPU.</td></tr>
+<tr><td><code>speed_very_slow</code></td><td>warn</td><td>speed</td><td>A fully GPU-resident model generates below 3 tokens per second.</td></tr>
+<tr><td><code>speed_low</code></td><td>info</td><td>speed</td><td>Generation speed is between 3 and 8 tokens per second.</td></tr>
+<tr><td><code>speed_ok</code></td><td>ok</td><td>speed</td><td>Generation speed is at least 8 tokens per second.</td></tr>
+<tr><td><code>parallel_slots</code></td><td>info</td><td>ollama</td><td>OLLAMA_NUM_PARALLEL is greater than 1 and reserves KV-cache slots for multiple requests.</td></tr>
+<tr><td><code>max_loaded_models</code></td><td>info</td><td>ollama</td><td>OLLAMA_MAX_LOADED_MODELS is greater than 1 and allows multiple models to stay loaded.</td></tr>
+<tr><td><code>multiple_loaded_models</code></td><td>warn</td><td>ollama</td><td>More than one model is loaded in Ollama at the same time, competing for VRAM.</td></tr>
+<tr><td><code>context_exceeds_model</code></td><td>warn</td><td>ollama</td><td>Configured context length exceeds the model&#x27;s trained context length.</td></tr>
+<tr><td><code>ollama_log_cuda_fallback</code></td><td>warn</td><td>logs</td><td>Ollama server log contains CUDA/GPU initialization problems or CPU fallback messages.</td></tr>
+<tr><td><code>ollama_log_memory_error</code></td><td>warn</td><td>logs</td><td>Ollama server log contains GPU memory allocation errors.</td></tr>
+<tr><td><code>wddm_desktop_usage</code></td><td>info|warn</td><td>windows</td><td>Windows WDDM reports dedicated GPU memory in use while nvidia-smi reports less; effective free VRAM is reduced.</td></tr>
+<tr><td><code>wddm_shared_memory</code></td><td>info|warn</td><td>windows</td><td>Windows reports significant shared GPU memory usage on the primary adapter.</td></tr>
+<tr><td><code>ollama_vram_process</code></td><td>info</td><td>windows</td><td>Ollama/llama.cpp GPU process memory attribution from WDDM counters.</td></tr>
+<tr><td><code>gpu_process_competition</code></td><td>warn</td><td>windows</td><td>Another process holds at least 0.5 GiB of dedicated VRAM, competing with models.</td></tr>
+<tr><td><code>gpu_driver_reset_events</code></td><td>warn</td><td>windows</td><td>Windows recorded GPU driver timeout or reset events in the System event log.</td></tr>
+<tr><td><code>llama_cpp_unreachable</code></td><td>warn</td><td>llama-cpp</td><td>An explicitly configured llama.cpp server URL could not be reached.</td></tr>
+<tr><td><code>llama_cpp_ready</code></td><td>ok</td><td>llama-cpp</td><td>llama.cpp server metadata was collected successfully.</td></tr>
+<tr><td><code>llama_cpp_slots</code></td><td>info</td><td>llama-cpp</td><td>llama.cpp server runs multiple parallel slots, multiplying KV-cache memory.</td></tr>
+<tr><td><code>llama_cpp_model_larger_than_vram</code></td><td>warn</td><td>llama-cpp</td><td>The llama.cpp model size exceeds estimated free VRAM and may spill layers to CPU.</td></tr>
+<tr><td><code>lmstudio_ready</code></td><td>ok</td><td>runtime</td><td>LM Studio local server was reached and its model metadata collected.</td></tr>
+<tr><td><code>lmstudio_unreachable</code></td><td>warn</td><td>runtime</td><td>An explicitly configured LM Studio server URL could not be reached.</td></tr>
+<tr><td><code>vllm_ready</code></td><td>ok</td><td>runtime</td><td>vLLM server was reached and its model metadata collected.</td></tr>
+<tr><td><code>vllm_unreachable</code></td><td>warn</td><td>runtime</td><td>An explicitly configured vLLM server URL could not be reached.</td></tr>
+<tr><td><code>generic_process_vram</code></td><td>info</td><td>runtime</td><td>A GPU process uses significant VRAM while no supported runtime API was detected.</td></tr>
+</tbody></table>
+<p><a href="index.html">Back to GPU Doctor</a></p>
+</main></body></html>

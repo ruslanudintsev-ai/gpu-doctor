@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from gpu_doctor.diagnose import scan
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
+from gpu_doctor.openai_compat import OpenAICompatInfo, OpenAICompatModel
 from gpu_doctor.schema_check import validate
 from gpu_doctor.windows import (
     GpuAdapterMemory,
@@ -132,6 +133,26 @@ def make_wddm(payload: Optional[Dict[str, Any]]) -> Optional[WddmMemoryInfo]:
     return WddmMemoryInfo(adapters=[adapter], processes=processes)
 
 
+def make_openai_info(payload: Optional[Dict[str, Any]]) -> Optional[OpenAICompatInfo]:
+    if not payload:
+        return None
+    models = [
+        OpenAICompatModel(
+            id=str(item.get("id", "")),
+            state=item.get("state"),
+            max_context_length=item.get("max_context_length"),
+            loaded_context_length=item.get("loaded_context_length"),
+        )
+        for item in payload.get("models", [])
+    ]
+    return OpenAICompatInfo(
+        kind=str(payload.get("kind", "lmstudio")),
+        host=str(payload.get("host", "http://127.0.0.1")),
+        models=models,
+        loaded_model=payload.get("loaded_model"),
+    )
+
+
 def make_llama_info(payload: Optional[Dict[str, Any]]) -> Optional[LlamaCppInfo]:
     if not payload:
         return None
@@ -163,8 +184,8 @@ class RegressionFixtureTests(unittest.TestCase):
                     llama_cpp=make_llama_info(fixture.get("llama_cpp")),
                     benchmark=bool(fixture.get("benchmark")),
                     benchmark_tokens=int(fixture.get("benchmark_tokens", 16)),
-                    lmstudio=None,
-                    vllm=None,
+                    lmstudio=make_openai_info(fixture.get("lmstudio")),
+                    vllm=make_openai_info(fixture.get("vllm")),
                 )
                 codes = {finding.code for finding in report.findings}
                 for expected in fixture.get("expected_codes", []):

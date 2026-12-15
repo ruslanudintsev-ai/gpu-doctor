@@ -1,0 +1,20 @@
+name: "GPU Doctor"
+description: "Run GPU Doctor diagnostics on a self-hosted GPU runner"
+author: "Ruslan Udintsev"
+branding:
+  icon: activity
+  color: blue
+inputs:
+  args:
+    description: "Arguments passed to gpu-doctor (for example: scan --fail-on warn --json)"
+    required: false
+    default: "scan --fail-on warn --json"
+runs:
+  using: composite
+  steps:
+    - name: Install GPU Doctor
+      shell: bash
+      run: python -m pip install --quiet "${{ github.action_path }}"
+    - name: Run GPU Doctor
+      shell: bash
+      run: gpu-doctor ${{ inputs.args }}

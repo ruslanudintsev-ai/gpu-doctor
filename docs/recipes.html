@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Doctor — Recipes</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background:#0b1220; color:#e6eefc; line-height:1.6; }
+    main { max-width:980px; margin:0 auto; padding:40px 24px; }
+    h1 { font-size:34px; margin:0 0 8px; }
+    h2 { margin-top:32px; font-size:22px; border-bottom:1px solid #22314f; padding-bottom:6px; }
+    p,li { color:#c6d3ec; }
+    pre { background:#111c31; border:1px solid #22314f; border-radius:10px; padding:14px; overflow-x:auto; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    a { color:#7db4ff; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>GPU Doctor Recipes</h1>
+  <p>Practical scenarios for diagnosing local LLM performance on a workstation.</p>
+
+  <h2>1. Ollama generates 2–3 tok/s with 6 GB VRAM</h2>
+  <pre><code>gpu-doctor scan --benchmark
+gpu-doctor tune --model qwen2.5:9b --contexts 2048,4096,8192 --apply
+ollama run qwen2.5:9b-ctx4096</code></pre>
+  <p>Look for <code>partial_cpu_offload</code>, <code>context_pressure</code> and the recommended <code>OLLAMA_CONTEXT_LENGTH</code> / <code>OLLAMA_KV_CACHE_TYPE=q8_0</code>. <code>tune --apply</code> creates a derived model with the chosen <code>num_ctx</code>.</p>
+
+  <h2>2. Windows shows free VRAM in nvidia-smi but the model still spills</h2>
+  <pre><code>gpu-doctor scan --html report.html --redact</code></pre>
+  <p>On Windows, desktop/browser WDDM allocations and command lines appear in the <strong>Windows GPU memory (WDDM)</strong> section. <code>wddm_desktop_usage</code>, <code>gpu_process_competition</code> and effective free VRAM use WDDM dedicated usage, not just nvidia-smi.</p>
+
+  <h2>3. Ollama log shows CUDA errors or falls back to CPU</h2>
+  <pre><code>gpu-doctor scan --scan-logs
+gpu-doctor scan --ollama-log "%LOCALAPPDATA%/Ollama/server.log"</code></pre>
+  <p>Findings: <code>ollama_log_cuda_fallback</code> and <code>ollama_log_memory_error</code>. Run <code>scan --gpu-events</code> on Windows to check for driver timeout/reset events too.</p>
+
+  <h2>4. llama.cpp restart with the right context size</h2>
+  <pre><code>gpu-doctor scan --llama-host http://127.0.0.1:8080
+gpu-doctor tune --backend llama-cpp --host http://127.0.0.1:8080 --tokens 32
+gpu-doctor fit path/to/model.gguf</code></pre>
+  <p><code>tune</code> reads the local GGUF header from <code>model_path</code>, estimates KV-cache memory and prints a suggested <code>llama-server --ctx-size ... --parallel 1</code> command.</p>
+
+  <h2>5. LM Studio and vLLM</h2>
+  <pre><code>gpu-doctor scan --lmstudio-host http://127.0.0.1:1234
+gpu-doctor benchmark --backend lmstudio --host http://127.0.0.1:1234 --tokens 64
+gpu-doctor benchmark --backend vllm --host http://127.0.0.1:8000 --tokens 64</code></pre>
+
+  <h2>6. Track regressions in CI</h2>
+  <pre><code>gpu-doctor scan --save baseline.json
+# after a driver/model/runtime change:
+gpu-doctor scan --compare baseline.json --fail-on-regression --json
+gpu-doctor scan --fail-on warn --json</code></pre>
+  <p>Or use the composite GitHub Action on a self-hosted GPU runner:</p>
+  <pre><code>- uses: ruslanudintsev-ai/gpu-doctor@v1
+  with:
+    args: scan --fail-on warn --html gpu-report.html --redact</code></pre>
+
+  <h2>7. Generate an Ollama environment fix script</h2>
+  <pre><code>gpu-doctor scan --export-env powershell --export-path fix-env.ps1
+gpu-doctor scan --export-env bash --export-path fix-env.sh</code></pre>
+  <p>Without <code>--export-path</code> the script is only printed (dry-run). GPU Doctor never executes generated scripts automatically.</p>
+
+  <p><a href="index.html">Back to GPU Doctor</a> · <a href="rules.html">Rules reference</a></p>
+</main>
+</body>
+</html>

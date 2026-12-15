@@ -1,0 +1,14 @@
+{
+  "name": "Generic VRAM process without supported runtime API",
+  "gpu_csv": "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 0 MiB, 6144 MiB, 621.47\n",
+  "ollama_error": "connection refused",
+  "wddm": {
+    "dedicated_gib": 0.4,
+    "shared_gib": 0.0,
+    "processes": [
+      {"pid": 555, "name": "unknown-runtime", "dedicated_gib": 0.3, "shared_gib": 0.0}
+    ]
+  },
+  "expected_codes": ["generic_process_vram"],
+  "absent_codes": ["gpu_process_competition", "ollama_vram_process"]
+}

@@ -1,0 +1,27 @@
+{
+  "name": "LM Studio and vLLM OpenAI-compatible runtimes",
+  "ollama_error": "connection refused",
+  "lmstudio": {
+    "kind": "lmstudio",
+    "host": "http://127.0.0.1:1234",
+    "models": [
+      {
+        "id": "qwen2.5-7b",
+        "state": "loaded",
+        "max_context_length": 32768,
+        "loaded_context_length": 8192
+      }
+    ],
+    "loaded_model": "qwen2.5-7b"
+  },
+  "vllm": {
+    "kind": "vllm",
+    "host": "http://127.0.0.1:8000",
+    "models": [
+      {"id": "meta-llama/Llama-3.1-8B", "max_context_length": 131072}
+    ],
+    "loaded_model": "meta-llama/Llama-3.1-8B"
+  },
+  "expected_codes": ["lmstudio_ready", "vllm_ready"],
+  "absent_codes": ["generic_process_vram", "partial_cpu_offload"]
+}
