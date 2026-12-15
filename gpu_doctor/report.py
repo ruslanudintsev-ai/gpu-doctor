@@ -30,6 +30,8 @@ def format_report(report: ScanReport) -> str:
                 lines.append(f"Driver: {gpu.driver_version}")
     else:
         lines.append("GPU: not detected")
+    if report.cuda_version:
+        lines.append(f"CUDA: {report.cuda_version}")
 
     if report.processes:
         lines.append("GPU processes:")
@@ -71,6 +73,14 @@ def format_report(report: ScanReport) -> str:
                 lines.append(f"  num_ctx={context}: insufficient model metadata")
             else:
                 lines.append(f"  num_ctx={context}: {estimate.gib:.2f} GiB")
+
+    if report.environment:
+        lines.append("Environment overrides:")
+        for key in sorted(report.environment):
+            lines.append(f"  {key}={report.environment[key]}")
+
+    if report.benchmark is not None:
+        lines.append(format_benchmark(report.benchmark))
 
     lines.append("Findings:")
     if report.findings:

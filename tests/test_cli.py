@@ -40,6 +40,16 @@ class CliTests(unittest.TestCase):
             model_info=None,
             kv_estimates={},
             findings=[],
+            cuda_version="12.8",
+            environment={"OLLAMA_KV_CACHE_TYPE": "q8_0"},
+            benchmark=BenchmarkResult(
+                model="llama3.2:3b",
+                num_ctx=None,
+                generated_tokens=32,
+                eval_duration_s=1.5,
+                wall_time_s=2.0,
+                tokens_per_second=21.3,
+            ),
         )
 
     def test_scan_json_output(self) -> None:
@@ -50,6 +60,24 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = json.loads(out.getvalue())
         self.assertFalse(payload["gpu"]["detected"])
+        self.assertEqual(payload["environment"], {"OLLAMA_KV_CACHE_TYPE": "q8_0"})
+        self.assertEqual(payload["benchmark"]["tokens_per_second"], 21.3)
+
+    def test_scan_benchmark_flags_forwarded(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()) as scan_mock:
+            with contextlib.redirect_stdout(out):
+                code = main(["scan", "--benchmark", "--tokens", "16"])
+        self.assertEqual(code, 0)
+        self.assertTrue(scan_mock.call_args.kwargs["benchmark"])
+        self.assertEqual(scan_mock.call_args.kwargs["benchmark_tokens"], 16)
+
+    def test_scan_rejects_non_positive_tokens(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["scan", "--benchmark", "--tokens", "0"])
+        self.assertEqual(code, 2)
+        self.assertIn("--tokens must be positive", err.getvalue())
 
     def test_scan_text_output(self) -> None:
         out = io.StringIO()
@@ -58,6 +86,9 @@ class CliTests(unittest.TestCase):
                 code = main(["scan"])
         self.assertEqual(code, 0)
         self.assertIn("GPU Doctor Report", out.getvalue())
+        self.assertIn("CUDA: 12.8", out.getvalue())
+        self.assertIn("Environment overrides:", out.getvalue())
+        self.assertIn("Benchmark: llama3.2:3b", out.getvalue())
 
     def test_invalid_contexts_returns_error_code(self) -> None:
         err = io.StringIO()

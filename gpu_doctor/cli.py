@@ -53,6 +53,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated context sizes to estimate",
     )
     scan_parser.add_argument("--timeout", type=float, default=3.0, help="Ollama request timeout")
+    scan_parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Run a short generation benchmark and include its speed in the report",
+    )
+    scan_parser.add_argument(
+        "--tokens",
+        type=int,
+        default=32,
+        help="Tokens to generate when --benchmark is used",
+    )
     scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
 
     bench_parser = subparsers.add_parser(
@@ -92,12 +103,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "scan":
             contexts = parse_contexts(args.contexts)
+            if args.tokens <= 0:
+                print("Error: --tokens must be positive.", file=sys.stderr)
+                return 2
             client = OllamaClient(args.host, timeout=args.timeout)
             report = scan(
                 client,
                 nvidia_smi_executable=args.nvidia_smi,
                 model=args.model,
                 contexts=contexts,
+                benchmark=args.benchmark,
+                benchmark_tokens=args.tokens,
             )
             if args.json:
                 print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))

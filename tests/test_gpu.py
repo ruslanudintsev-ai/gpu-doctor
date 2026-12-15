@@ -5,8 +5,10 @@ import unittest
 
 from gpu_doctor.gpu import (
     NvidiaSmiError,
+    parse_cuda_version,
     parse_gpus,
     parse_processes,
+    query_cuda_version,
     query_gpus,
     query_processes,
 )
@@ -41,6 +43,36 @@ class ParseGpuTests(unittest.TestCase):
         gpus = parse_gpus(output)
         self.assertEqual(len(gpus), 1)
         self.assertEqual(gpus[0].driver_version, "535.1")
+
+
+class CudaVersionTests(unittest.TestCase):
+    def test_parse_cuda_version(self) -> None:
+        header = (
+            "| NVIDIA-SMI 621.47     Driver Version: 621.47     CUDA Version: 12.8 |\n"
+            "|-----------------------------------------+------------------------+------+\n"
+        )
+        self.assertEqual(parse_cuda_version(header), "12.8")
+        self.assertEqual(
+            parse_cuda_version("| NVIDIA-SMI 621.47   KMD Version: 621.47   CUDA UMD Version: 13.5 |"),
+            "13.5",
+        )
+        self.assertIsNone(parse_cuda_version("no version here"))
+
+    def test_query_cuda_version_returns_none_on_failure(self) -> None:
+        def runner(args, **kwargs):
+            raise FileNotFoundError("nvidia-smi")
+
+        self.assertIsNone(query_cuda_version(runner=runner))
+
+    def test_query_cuda_version_runs_plain_nvidia_smi(self) -> None:
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return completed("CUDA Version: 12.4\n")
+
+        self.assertEqual(query_cuda_version(runner=runner, executable="nvidia-smi"), "12.4")
+        self.assertEqual(calls[0], ["nvidia-smi"])
 
 
 class ParseProcessTests(unittest.TestCase):
