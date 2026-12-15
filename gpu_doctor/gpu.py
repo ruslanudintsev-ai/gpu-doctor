@@ -16,6 +16,7 @@ NVIDIA_SMI_PROCESS_QUERY = "pid,process_name,used_memory"
 
 MIB_PER_GIB = 1024.0
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+_CUDA_VERSION_RE = re.compile(r"CUDA(?:\s+UMD)?\s+Version:\s*([0-9]+(?:\.[0-9]+)?)")
 
 
 class NvidiaSmiError(RuntimeError):
@@ -153,6 +154,25 @@ def _run_nvidia_smi(
             message = f"{message}: {detail}"
         raise NvidiaSmiError(message)
     return proc.stdout or ""
+
+
+def parse_cuda_version(output: str) -> Optional[str]:
+    """Extract the CUDA version from the ``nvidia-smi`` header."""
+    match = _CUDA_VERSION_RE.search(output or "")
+    return match.group(1) if match else None
+
+
+def query_cuda_version(
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    executable: str = "nvidia-smi",
+    timeout: float = 5.0,
+) -> Optional[str]:
+    """Return the driver's CUDA version, or ``None`` when unavailable."""
+    try:
+        output = _run_nvidia_smi([], runner=runner, executable=executable, timeout=timeout)
+    except NvidiaSmiError:
+        return None
+    return parse_cuda_version(output)
 
 
 def query_gpus(

@@ -9,17 +9,22 @@ from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
 
 GIB = 1024 ** 3
 GPU_CSV = "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n"
+CUDA_HEADER = (
+    "| NVIDIA-SMI 621.47     Driver Version: 621.47     CUDA Version: 12.8 |\n"
+)
 
 
 def completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-def fake_nvidia_smi(gpu_csv: str = GPU_CSV):
+def fake_nvidia_smi(gpu_csv: str = GPU_CSV, header: str = CUDA_HEADER):
     def runner(args, **kwargs):
         if any("compute-apps" in str(part) for part in args):
             return completed("")
-        return completed(gpu_csv)
+        if any("--query-gpu" in str(part) for part in args):
+            return completed(gpu_csv)
+        return completed(header)
 
     return runner
 
@@ -33,11 +38,31 @@ class FakeClient:
         running: Optional[List[RunningModel]] = None,
         model_info: Optional[Dict[str, Any]] = None,
         error: Optional[str] = None,
+        generate_response: Optional[Dict[str, Any]] = None,
+        generate_error: Optional[str] = None,
     ) -> None:
         self._installed = installed or []
         self._running = running or []
         self._model_info = model_info or {}
         self._error = error
+        self._generate_response = generate_response or {}
+        self._generate_error = generate_error
+        self.generate_calls: List[Dict[str, Any]] = []
+
+    def generate(
+        self,
+        model: str,
+        prompt: str,
+        num_predict: int = 64,
+        num_ctx: Optional[int] = None,
+        keep_alive: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        self.generate_calls.append(
+            {"model": model, "num_predict": num_predict, "num_ctx": num_ctx}
+        )
+        if self._generate_error:
+            raise OllamaError(self._generate_error)
+        return dict(self._generate_response)
 
     def version(self) -> str:
         if self._error:
@@ -89,7 +114,7 @@ class ScanTests(unittest.TestCase):
             running=running,
             model_info=llama_info(),
         )
-        report = scan(client, nvidia_smi_runner=fake_nvidia_smi())
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         codes = finding_codes(report)
         self.assertIn("partial_cpu_offload", codes)
         offload = next(f for f in report.findings if f.code == "partial_cpu_offload")
@@ -111,7 +136,7 @@ class ScanTests(unittest.TestCase):
             running=running,
             model_info=llama_info(),
         )
-        report = scan(client, nvidia_smi_runner=fake_nvidia_smi())
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         pressure = next(f for f in report.findings if f.code == "context_pressure")
         self.assertEqual(pressure.severity, "warn")
         self.assertTrue(any("num_ctx=4096" in advice for advice in pressure.advice))
@@ -131,14 +156,15 @@ class ScanTests(unittest.TestCase):
             running=running,
             model_info=llama_info(),
         )
-        report = scan(client, nvidia_smi_runner=fake_nvidia_smi())
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         self.assertIn("model_fully_on_gpu", finding_codes(report))
         self.assertIn("context_fits", finding_codes(report))
+        self.assertEqual(report.cuda_version, "12.8")
         self.assertFalse([f for f in report.findings if f.severity in ("warn", "error")])
 
     def test_ollama_unreachable(self) -> None:
         client = FakeClient(error="connection refused")
-        report = scan(client, nvidia_smi_runner=fake_nvidia_smi())
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         self.assertEqual(finding_codes(report), ["ollama_unreachable"])
         self.assertTrue(report.ollama_error)
 
@@ -147,7 +173,7 @@ class ScanTests(unittest.TestCase):
             raise FileNotFoundError("nvidia-smi")
 
         client = FakeClient(error="connection refused")
-        report = scan(client, nvidia_smi_runner=runner)
+        report = scan(client, nvidia_smi_runner=runner, environment={})
         codes = finding_codes(report)
         self.assertIn("gpu_not_found", codes)
         self.assertFalse(report.gpus)
@@ -164,12 +190,101 @@ class ScanTests(unittest.TestCase):
             ],
             model_info=llama_info(),
         )
-        report = scan(client, nvidia_smi_runner=fake_nvidia_smi())
+        report = scan(client, nvidia_smi_runner=fake_nvidia_smi(), environment={})
         data = report.to_dict()
         self.assertTrue(data["gpu"]["detected"])
         self.assertEqual(data["models"]["selected"], "llama3.2:3b")
         self.assertIn("4096", data["kv_cache_gib_f16"])
         self.assertIsInstance(data["findings"], list)
+        self.assertEqual(data["cuda_version"], "12.8")
+        self.assertEqual(data["environment"], {})
+        self.assertIsNone(data["benchmark"])
+
+
+class BenchmarkScanTests(unittest.TestCase):
+    def make_client(
+        self,
+        running_ratio: float = 1.0,
+        response: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None,
+    ) -> FakeClient:
+        size = 2 * GIB
+        return FakeClient(
+            installed=[OllamaModel(name="llama3.2:3b", size_bytes=size)],
+            running=[
+                RunningModel(
+                    name="llama3.2:3b",
+                    size_bytes=size,
+                    size_vram_bytes=int(size * running_ratio),
+                    context_length=4096,
+                )
+            ],
+            model_info=llama_info(),
+            generate_response=(
+                response
+                if response is not None
+                else {"eval_count": 32, "eval_duration": 1_000_000_000}
+            ),
+            generate_error=error,
+        )
+
+    def test_scan_benchmark_adds_speed_and_report_data(self) -> None:
+        client = self.make_client()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            benchmark=True,
+            benchmark_tokens=32,
+            environment={},
+        )
+        self.assertIsNotNone(report.benchmark)
+        assert report.benchmark is not None
+        self.assertAlmostEqual(report.benchmark.tokens_per_second or 0, 32.0)
+        self.assertIn("speed_ok", finding_codes(report))
+        self.assertEqual(client.generate_calls[0]["num_predict"], 32)
+        self.assertEqual(report.to_dict()["benchmark"]["generated_tokens"], 32)
+
+    def test_scan_benchmark_penalizes_partial_offload(self) -> None:
+        client = self.make_client(running_ratio=0.5)
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            benchmark=True,
+            environment={},
+        )
+        self.assertIn("speed_slow_offload", finding_codes(report))
+
+    def test_scan_benchmark_failure_is_reported(self) -> None:
+        client = self.make_client(error="generation failed")
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            benchmark=True,
+            environment={},
+        )
+        self.assertIn("benchmark_failed", finding_codes(report))
+        self.assertIsNone(report.benchmark)
+
+
+class EnvironmentFindingTests(unittest.TestCase):
+    def test_parallel_slots_finding(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={"OLLAMA_NUM_PARALLEL": "4", "OLLAMA_KV_CACHE_TYPE": "q8_0"},
+        )
+        self.assertIn("parallel_slots", finding_codes(report))
+        self.assertEqual(report.environment["OLLAMA_KV_CACHE_TYPE"], "q8_0")
+
+    def test_parallel_one_is_not_flagged(self) -> None:
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={"OLLAMA_NUM_PARALLEL": "1"},
+        )
+        self.assertNotIn("parallel_slots", finding_codes(report))
 
 
 class SpeedTests(unittest.TestCase):

@@ -24,11 +24,14 @@ No third-party Python dependencies; requires Python 3.9+.
 
 ```bash
 gpu-doctor scan
+gpu-doctor scan --benchmark
 gpu-doctor scan --json
 gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
 gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
 ```
+
+`scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement.
 
 Example `scan` output:
 
@@ -56,8 +59,9 @@ Findings:
 
 ## How it works
 
-- **GPU**: `nvidia-smi --query-gpu=...` and `--query-compute-apps=...`.
+- **GPU**: `nvidia-smi --query-gpu=...`, `--query-compute-apps=...` and the driver's CUDA version from the `nvidia-smi` header.
 - **Ollama**: `/api/version`, `/api/tags`, `/api/ps`, `/api/show` and `/api/generate` for benchmarking.
+- **Environment**: relevant `OLLAMA_*` and `CUDA_VISIBLE_DEVICES` overrides from the current environment.
 - **KV cache**: estimated from GGUF metadata exposed by `/api/show` (`block_count`, `attention.head_count_kv`, `attention.key_length` / `embedding_length`, `attention.value_length`) for `f16` and `q8_0`. Estimates are approximate: runtime overhead, graph buffers and other GPU processes are not included.
 
 ## Limitations
@@ -68,9 +72,9 @@ Findings:
 
 ## Roadmap
 
-- Run benchmark automatically during `scan` and correlate speed with offload/context.
-- Windows-specific checks: driver version, WDDM shared memory, desktop VRAM usage.
-- llama.cpp server support and `.env`/registry inspection.
+- Validate recommended context/KV settings by benchmarking each candidate automatically.
+- Windows-specific checks: WDDM shared memory and desktop VRAM usage.
+- llama.cpp server support and on-disk `.env`/registry inspection.
 - Machine-readable rules and regression fixtures for reported issues.
 
 ## Development

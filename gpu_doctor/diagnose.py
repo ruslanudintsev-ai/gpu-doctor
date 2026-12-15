@@ -6,7 +6,16 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from .gpu import GpuInfo, GpuProcess, NvidiaSmiError, query_gpus, query_processes
+from .benchmark import BenchmarkResult, run_benchmark
+from .env import inspect_environment
+from .gpu import (
+    GpuInfo,
+    GpuProcess,
+    NvidiaSmiError,
+    query_cuda_version,
+    query_gpus,
+    query_processes,
+)
 from .kv import KvCacheEstimate, estimate_kv_cache
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
 
@@ -44,6 +53,9 @@ class ScanReport:
     model_info: Optional[Dict[str, Any]]
     kv_estimates: Dict[int, Optional[KvCacheEstimate]]
     findings: List[Finding]
+    cuda_version: Optional[str] = None
+    environment: Dict[str, str] = field(default_factory=dict)
+    benchmark: Optional[BenchmarkResult] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -95,6 +107,9 @@ class ScanReport:
                 str(context): (round(estimate.gib, 3) if estimate else None)
                 for context, estimate in sorted(self.kv_estimates.items())
             },
+            "cuda_version": self.cuda_version,
+            "environment": dict(self.environment),
+            "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
             "findings": [finding.to_dict() for finding in self.findings],
         }
 
@@ -310,15 +325,43 @@ def _add_model_findings(
     return selected, model_info, kv_estimates
 
 
+def _add_environment_findings(environment: Dict[str, str], findings: List[Finding]) -> None:
+    raw_parallel = environment.get("OLLAMA_NUM_PARALLEL")
+    if raw_parallel:
+        try:
+            parallel = int(raw_parallel)
+        except ValueError:
+            parallel = None
+        if parallel is not None and parallel > 1:
+            findings.append(
+                Finding(
+                    "info",
+                    "parallel_slots",
+                    (
+                        f"OLLAMA_NUM_PARALLEL={parallel} reserves KV-cache slots "
+                        f"for {parallel} parallel requests."
+                    ),
+                    [
+                        "For single-user local inference set `OLLAMA_NUM_PARALLEL=1` "
+                        "to reduce VRAM use."
+                    ],
+                )
+            )
+
+
 def scan(
     client: OllamaClient,
     nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     nvidia_smi_executable: str = "nvidia-smi",
     model: Optional[str] = None,
     contexts: Sequence[int] = DEFAULT_CONTEXTS,
+    benchmark: bool = False,
+    benchmark_tokens: int = 32,
+    environment: Optional[Dict[str, str]] = None,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
+    env_overrides = inspect_environment() if environment is None else dict(environment)
 
     gpus: List[GpuInfo] = []
     gpu_error: Optional[str] = None
@@ -328,6 +371,11 @@ def scan(
         gpu_error = str(exc)
     processes = (
         query_processes(runner=nvidia_smi_runner, executable=nvidia_smi_executable) if gpus else []
+    )
+    cuda_version = (
+        query_cuda_version(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+        if gpus
+        else None
     )
 
     findings: List[Finding] = []
@@ -380,6 +428,35 @@ def scan(
             findings=findings,
         )
 
+    benchmark_result: Optional[BenchmarkResult] = None
+    if benchmark and selected_model and not ollama_error:
+        try:
+            benchmark_result = run_benchmark(client, selected_model, tokens=benchmark_tokens)
+        except OllamaError as exc:
+            findings.append(
+                Finding(
+                    "warn",
+                    "benchmark_failed",
+                    f"Benchmark failed for {selected_model}: {exc}",
+                    ["Verify the model works with `ollama run <model>` and check the Ollama log."],
+                )
+            )
+        if benchmark_result is not None:
+            loaded_fully = True
+            try:
+                refreshed = client.running_models()
+            except OllamaError:
+                refreshed = running
+            for loaded in refreshed:
+                if models_match(loaded.name, selected_model) and loaded.offload_ratio is not None:
+                    loaded_fully = loaded.fully_on_gpu
+                    break
+            findings.append(
+                diagnose_speed(benchmark_result.tokens_per_second, fully_on_gpu=loaded_fully)
+            )
+
+    _add_environment_findings(env_overrides, findings)
+
     return ScanReport(
         gpus=gpus,
         processes=processes,
@@ -393,4 +470,7 @@ def scan(
         model_info=model_info,
         kv_estimates=kv_estimates,
         findings=findings,
+        cuda_version=cuda_version,
+        environment=env_overrides,
+        benchmark=benchmark_result,
     )
