@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
+from urllib.parse import urlparse
 
 from .benchmark import BenchmarkResult, run_benchmark
 from .env import inspect_environment
@@ -68,7 +69,25 @@ class ScanReport:
     wddm: Optional[WddmMemoryInfo] = None
     llama_cpp: Optional[LlamaCppInfo] = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self, redact: bool = False) -> Dict[str, Any]:
+        ollama_host = _redact_url(self.ollama_host) if redact else self.ollama_host
+        processes = [
+            {
+                "pid": proc.pid,
+                "process_name": "<redacted>" if redact else proc.process_name,
+                "used_memory_mib": proc.used_memory_mib,
+            }
+            for proc in self.processes
+        ]
+        environment = {
+            key: ("<redacted>" if redact else value)
+            for key, value in self.environment.items()
+        }
+        llama_cpp = self.llama_cpp.to_dict() if self.llama_cpp is not None else None
+        if llama_cpp is not None and redact:
+            llama_cpp["host"] = _redact_url(llama_cpp.get("host", ""))
+            llama_cpp["model_path"] = "<redacted>"
+            llama_cpp["model"] = self.llama_cpp.model_alias or "<redacted>" if self.llama_cpp else "<redacted>"
         return {
             "gpu": {
                 "detected": bool(self.gpus),
@@ -83,17 +102,10 @@ class ScanReport:
                     }
                     for gpu in self.gpus
                 ],
-                "processes": [
-                    {
-                        "pid": proc.pid,
-                        "process_name": proc.process_name,
-                        "used_memory_mib": proc.used_memory_mib,
-                    }
-                    for proc in self.processes
-                ],
+                "processes": processes,
             },
             "ollama": {
-                "host": self.ollama_host,
+                "host": ollama_host,
                 "version": self.ollama_version,
                 "error": self.ollama_error,
             },
@@ -119,19 +131,28 @@ class ScanReport:
                 for context, estimate in sorted(self.kv_estimates.items())
             },
             "cuda_version": self.cuda_version,
-            "environment": dict(self.environment),
+            "environment": environment,
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
-            "wddm": _wddm_to_dict(self.wddm),
-            "llama_cpp": self.llama_cpp.to_dict() if self.llama_cpp is not None else None,
+            "wddm": _wddm_to_dict(self.wddm, redact=redact),
+            "llama_cpp": llama_cpp,
             "findings": [finding.to_dict() for finding in self.findings],
         }
+
+
+def _redact_url(url: str) -> str:
+    parsed = urlparse(url or "")
+    if parsed.scheme and parsed.netloc:
+        return f"{parsed.scheme}://<redacted>"
+    return "<redacted>"
 
 
 def _normalise_model_name(name: str) -> str:
     return name[: -len(":latest")] if name.endswith(":latest") else name
 
 
-def _wddm_to_dict(wddm: Optional[WddmMemoryInfo]) -> Optional[Dict[str, Any]]:
+def _wddm_to_dict(
+    wddm: Optional[WddmMemoryInfo], redact: bool = False
+) -> Optional[Dict[str, Any]]:
     if wddm is None or wddm.primary_adapter is None:
         return None
     adapter = wddm.primary_adapter
@@ -145,7 +166,7 @@ def _wddm_to_dict(wddm: Optional[WddmMemoryInfo]) -> Optional[Dict[str, Any]]:
         "processes": [
             {
                 "pid": proc.pid,
-                "process_name": proc.process_name,
+                "process_name": "<redacted>" if redact else proc.process_name,
                 "dedicated_usage_gib": round(proc.dedicated_usage_gib, 3),
                 "shared_usage_gib": round(proc.shared_usage_gib, 3),
             }

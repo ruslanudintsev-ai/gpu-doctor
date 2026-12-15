@@ -97,6 +97,33 @@ class CliTests(unittest.TestCase):
         self.assertIn("Environment overrides:", out.getvalue())
         self.assertIn("Benchmark: llama3.2:3b", out.getvalue())
 
+    def test_scan_html_report_and_redact(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "report.html"
+            out = io.StringIO()
+            with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()):
+                with contextlib.redirect_stdout(out):
+                    code = main(["scan", "--html", str(target), "--redact"])
+            self.assertEqual(code, 0)
+            self.assertTrue(target.is_file())
+            html = target.read_text(encoding="utf-8")
+            self.assertIn("GPU Doctor Report", html)
+            self.assertIn("redacted", html)
+            self.assertIn(f"HTML report written to {target}", out.getvalue())
+
+    def test_scan_json_redact(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()):
+            with contextlib.redirect_stdout(out):
+                code = main(["scan", "--json", "--redact"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["ollama"]["host"], "http://<redacted>")
+        self.assertEqual(payload["environment"]["OLLAMA_KV_CACHE_TYPE"], "<redacted>")
+
     def test_invalid_contexts_returns_error_code(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
@@ -12,6 +13,7 @@ from .benchmark import run_benchmark, run_llama_cpp_benchmark
 from .completion import SHELLS, build_completion, detect_shell
 from .config import ConfigError, load_config
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
+from .html_report import render_html_report
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
 from .report import (
@@ -173,6 +175,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Tokens to generate when --benchmark is used (default: config or 32)",
     )
+    scan_parser.add_argument(
+        "--html",
+        default=None,
+        metavar="PATH",
+        help="Write a self-contained shareable HTML report to PATH",
+    )
+    scan_parser.add_argument(
+        "--redact",
+        action="store_true",
+        help="Hide hosts, model paths, env values and process names in scan output",
+    )
     scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
 
     bench_parser = subparsers.add_parser(
@@ -318,10 +331,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 benchmark_tokens=tokens,
                 llama_host=llama_host,
             )
+            if args.html:
+                try:
+                    Path(args.html).write_text(
+                        render_html_report(report, redact=args.redact), encoding="utf-8"
+                    )
+                except OSError as exc:
+                    print(f"Error: cannot write HTML report: {exc}", file=sys.stderr)
+                    return 1
             if args.json:
-                print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+                print(
+                    json.dumps(
+                        report.to_dict(redact=args.redact), ensure_ascii=False, indent=2
+                    )
+                )
             else:
-                print(format_report(report))
+                print(format_report(report, redact=args.redact))
+                if args.html:
+                    print(f"HTML report written to {args.html}")
             return 0
 
         if args.command == "benchmark":
