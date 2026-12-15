@@ -11,7 +11,9 @@ from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
 from gpu_doctor.report import format_report
 from gpu_doctor.windows import (
     GpuAdapterMemory,
+    GpuEventInfo,
     GpuProcessMemory,
+    GpuResetEvent,
     WddmMemoryInfo,
     is_ollama_related_process,
 )
@@ -490,6 +492,65 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
             llama_cpp=llama_info,
         )
         self.assertNotIn("llama_cpp_model_larger_than_vram", finding_codes(report))
+
+
+    def test_wddm_command_line_rendered_and_redacted(self) -> None:
+        adapter = GpuAdapterMemory(
+            name="luid_0x00000000_0x0000D6B0_phys_0",
+            dedicated_usage_bytes=GIB,
+            shared_usage_bytes=0,
+        )
+        process = GpuProcessMemory(
+            pid=77,
+            process_name="ollama",
+            dedicated_usage_bytes=GIB // 2,
+            shared_usage_bytes=0,
+            adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
+            command_line="ollama runner --model C:\\Users\\secret\\m.gguf",
+        )
+        wddm = WddmMemoryInfo(adapters=[adapter], processes=[process])
+        client = FakeClient()
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=wddm,
+        )
+        text = format_report(report)
+        self.assertIn("cmd: ollama runner", text)
+        redacted = report.to_dict(redact=True)
+        self.assertEqual(
+            redacted["wddm"]["processes"][0]["command_line"], "<redacted>"
+        )
+        redacted_text = format_report(report, redact=True)
+        self.assertNotIn("secret", redacted_text)
+
+    def test_gpu_driver_reset_events_finding(self) -> None:
+        events = GpuEventInfo(
+            days=7,
+            events=[
+                GpuResetEvent(
+                    timestamp="2026-12-01T10:00:00Z",
+                    event_id=4101,
+                    provider="Display",
+                    level="Warning",
+                )
+            ],
+        )
+        client = FakeClient()
+        with mock.patch(
+            "gpu_doctor.diagnose.query_gpu_reset_events", return_value=events
+        ):
+            report = scan(
+                client,
+                nvidia_smi_runner=fake_nvidia_smi(),
+                environment={},
+                check_gpu_events=True,
+            )
+        codes = finding_codes(report)
+        self.assertIn("gpu_driver_reset_events", codes)
+        self.assertEqual(report.to_dict()["gpu_events"]["events"][0]["event_id"], 4101)
+        self.assertIn("GPU driver events (last 7 days):", format_report(report))
 
 
 class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):

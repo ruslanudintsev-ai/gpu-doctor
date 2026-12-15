@@ -180,6 +180,12 @@ RULES: Tuple[Rule, ...] = (
         "Another process holds at least 0.5 GiB of dedicated VRAM, competing with models.",
     ),
     Rule(
+        "gpu_driver_reset_events",
+        "warn",
+        "windows",
+        "Windows recorded GPU driver timeout or reset events in the System event log.",
+    ),
+    Rule(
         "llama_cpp_unreachable",
         "warn",
         "llama-cpp",

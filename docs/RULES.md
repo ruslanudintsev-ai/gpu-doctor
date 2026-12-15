@@ -54,6 +54,7 @@ Severities are `ok`, `info`, `warn` and (reserved) `error`. Some rules report
 | `wddm_shared_memory` | info\|warn | windows | Windows reports significant shared GPU memory usage on the primary adapter. |
 | `ollama_vram_process` | info | windows | Ollama/llama.cpp GPU process memory attribution from WDDM counters. |
 | `gpu_process_competition` | warn | windows | Another process holds at least 0.5 GiB of dedicated VRAM, competing with models. |
+| `gpu_driver_reset_events` | warn | windows | Windows recorded GPU driver timeout or reset events in the System event log. |
 | `llama_cpp_unreachable` | warn | llama-cpp | An explicitly configured llama.cpp server URL could not be reached. |
 | `llama_cpp_ready` | ok | llama-cpp | llama.cpp server metadata was collected successfully. |
 | `llama_cpp_slots` | info | llama-cpp | llama.cpp server runs multiple parallel slots, multiplying KV-cache memory. |

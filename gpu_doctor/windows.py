@@ -29,23 +29,55 @@ $adapters = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPU
     TotalCommitted = [int64]$_.TotalCommitted
   }
 })
-$processes = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.DedicatedUsage -gt 0 -or $_.SharedUsage -gt 0 } | ForEach-Object {
+$rawProcesses = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.DedicatedUsage -gt 0 -or $_.SharedUsage -gt 0 } | ForEach-Object {
   $procId = 0
   if ($_.Name -match '^pid_(\d+)_') { $procId = [int]$Matches[1] }
+  [pscustomobject]@{
+    Name = [string]$_.Name
+    Pid = $procId
+    DedicatedUsage = [int64]$_.DedicatedUsage
+    SharedUsage = [int64]$_.SharedUsage
+  }
+})
+$procInfo = @{}
+$targetPids = @($rawProcesses | ForEach-Object { $_.Pid } | Where-Object { $_ -gt 0 } | Select-Object -Unique)
+if ($targetPids.Count -gt 0) {
+  Get-CimInstance Win32_Process | Where-Object { $targetPids -contains [int]$_.ProcessId } | ForEach-Object {
+    $procInfo[[int]$_.ProcessId] = [string]$_.CommandLine
+  }
+}
+$processes = @($rawProcesses | ForEach-Object {
+  $procId = [int]$_.Pid
   $procName = ''
+  $procCmd = ''
   if ($procId -gt 0) {
     $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
     if ($proc) { $procName = [string]$proc.ProcessName }
+    if ($procInfo.ContainsKey($procId)) { $procCmd = [string]$procInfo[$procId] }
   }
   [pscustomobject]@{
     Name = [string]$_.Name
     Pid = $procId
     ProcessName = $procName
+    CommandLine = $procCmd
     DedicatedUsage = [int64]$_.DedicatedUsage
     SharedUsage = [int64]$_.SharedUsage
   }
 })
 [pscustomobject]@{ adapters = $adapters; processes = $processes } | ConvertTo-Json -Depth 4 -Compress
+"""
+
+GPU_EVENTS_SCRIPT = r"""
+$cutoff = (Get-Date).AddDays(-__DAYS__)
+$events = @(Get-WinEvent -FilterHashtable @{ LogName='System'; StartTime=$cutoff } -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq 4101 -or $_.ProviderName -match 'nvlddmkm|NVRM|Display' } | Select-Object -First 10 | ForEach-Object {
+  [pscustomobject]@{
+    TimeCreated = $_.TimeCreated.ToString('o')
+    Id = [int]$_.Id
+    ProviderName = [string]$_.ProviderName
+    LevelDisplayName = [string]$_.LevelDisplayName
+  }
+})
+$events | ConvertTo-Json -Compress
 """
 
 
@@ -81,6 +113,7 @@ class GpuProcessMemory:
     dedicated_usage_bytes: int
     shared_usage_bytes: int
     adapter_id: Optional[str] = None
+    command_line: str = ""
 
     @property
     def dedicated_usage_gib(self) -> float:
@@ -183,6 +216,7 @@ def parse_wddm_memory(payload: Any) -> Optional[WddmMemoryInfo]:
                     item.get("SharedUsage", item.get("shared_usage_bytes"))
                 ),
                 adapter_id=luid_match.group(1) if luid_match else None,
+                command_line=str(item.get("CommandLine") or item.get("command_line") or ""),
             )
         )
     if not adapters and not processes:
@@ -232,6 +266,93 @@ def is_ollama_related_process(process: GpuProcessMemory) -> bool:
     """Best-effort classification of Ollama/llama.cpp processes by name."""
     name = (process.process_name or "").lower()
     return any(hint in name for hint in OLLAMA_PROCESS_HINTS)
+
+
+@dataclass
+class GpuResetEvent:
+    timestamp: str
+    event_id: int
+    provider: str = ""
+    level: str = ""
+
+
+@dataclass
+class GpuEventInfo:
+    days: int = 7
+    events: List[GpuResetEvent] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "days": self.days,
+            "events": [
+                {
+                    "timestamp": event.timestamp,
+                    "event_id": event.event_id,
+                    "provider": event.provider,
+                    "level": event.level,
+                }
+                for event in self.events
+            ],
+        }
+
+
+def parse_gpu_events(payload: Any, days: int = 7) -> GpuEventInfo:
+    if not payload:
+        return GpuEventInfo(days=days, events=[])
+    items = payload if isinstance(payload, list) else [payload]
+    events: List[GpuResetEvent] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        events.append(
+            GpuResetEvent(
+                timestamp=str(item.get("TimeCreated") or item.get("timestamp") or ""),
+                event_id=_as_int(item.get("Id", item.get("event_id"))),
+                provider=str(item.get("ProviderName") or item.get("provider") or ""),
+                level=str(item.get("LevelDisplayName") or item.get("level") or ""),
+            )
+        )
+    return GpuEventInfo(days=days, events=events)
+
+
+def query_gpu_reset_events(
+    days: int = 7,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout: float = 15.0,
+    platform: str = sys.platform,
+) -> Optional[GpuEventInfo]:
+    """Check the Windows System event log for GPU driver timeout/reset events."""
+    if platform != "win32":
+        return None
+    script = GPU_EVENTS_SCRIPT.replace("__DAYS__", str(int(days)))
+    try:
+        proc = runner(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    output = (proc.stdout or "").lstrip("\ufeff").strip()
+    if not output:
+        return parse_gpu_events(None, days)
+    try:
+        payload = json.loads(output)
+    except json.JSONDecodeError:
+        return None
+    return parse_gpu_events(payload, days)
 
 
 def effective_free_vram_bytes(

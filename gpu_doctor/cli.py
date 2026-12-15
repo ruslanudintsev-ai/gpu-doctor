@@ -185,6 +185,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Scan this Ollama log file (implies --scan-logs)",
     )
     scan_parser.add_argument(
+        "--gpu-events",
+        action="store_true",
+        help="Check Windows System event log for GPU driver timeout/reset events",
+    )
+    scan_parser.add_argument(
         "--benchmark",
         action="store_true",
         help="Run a short generation benchmark and include its speed in the report",
@@ -400,6 +405,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 llama_host=llama_host,
                 scan_logs=args.scan_logs,
                 ollama_log_path=args.ollama_log,
+                check_gpu_events=args.gpu_events,
             )
             data = report.to_dict(redact=args.redact)
             if args.html:
