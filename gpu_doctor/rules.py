@@ -126,6 +126,36 @@ RULES: Tuple[Rule, ...] = (
         "OLLAMA_NUM_PARALLEL is greater than 1 and reserves KV-cache slots for multiple requests.",
     ),
     Rule(
+        "max_loaded_models",
+        "info",
+        "ollama",
+        "OLLAMA_MAX_LOADED_MODELS is greater than 1 and allows multiple models to stay loaded.",
+    ),
+    Rule(
+        "multiple_loaded_models",
+        "warn",
+        "ollama",
+        "More than one model is loaded in Ollama at the same time, competing for VRAM.",
+    ),
+    Rule(
+        "context_exceeds_model",
+        "warn",
+        "ollama",
+        "Configured context length exceeds the model's trained context length.",
+    ),
+    Rule(
+        "ollama_log_cuda_fallback",
+        "warn",
+        "logs",
+        "Ollama server log contains CUDA/GPU initialization problems or CPU fallback messages.",
+    ),
+    Rule(
+        "ollama_log_memory_error",
+        "warn",
+        "logs",
+        "Ollama server log contains GPU memory allocation errors.",
+    ),
+    Rule(
         "wddm_desktop_usage",
         "info|warn",
         "windows",

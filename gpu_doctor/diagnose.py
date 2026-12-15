@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 from urllib.parse import urlparse
 
@@ -19,6 +20,10 @@ from .gpu import (
 )
 from .kv import KvCacheEstimate, estimate_kv_cache
 from .llama_cpp import LlamaCppInfo, probe_llama_cpp
+from .logs import (
+    default_ollama_log_paths,
+    scan_ollama_logs,
+)
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
 from .schema import SCHEMA_VERSION
 from .windows import (
@@ -218,6 +223,7 @@ def _add_model_findings(
     contexts: List[int],
     findings: List[Finding],
     free_bytes: Optional[int],
+    environment: Dict[str, str],
 ) -> tuple:
     selected: Optional[str] = requested_model
     if not selected and running:
@@ -281,6 +287,23 @@ def _add_model_findings(
                     ["Run a prompt or `ollama run <model>` first to inspect live offload."],
                 )
             )
+        elif len(running) > 1:
+            total_size_gib = sum(model.size_bytes for model in running) / GIB
+            total_vram_gib = sum(model.size_vram_bytes for model in running) / GIB
+            findings.append(
+                Finding(
+                    "warn",
+                    "multiple_loaded_models",
+                    (
+                        f"{len(running)} models are loaded in Ollama simultaneously "
+                        f"({total_size_gib:.2f} GiB total, {total_vram_gib:.2f} GiB VRAM)."
+                    ),
+                    [
+                        "Set `OLLAMA_MAX_LOADED_MODELS=1` to keep only one model resident.",
+                        "Unload models you are not using with `ollama stop <model>`.",
+                    ],
+                )
+            )
 
     if not selected:
         return selected, None, {}
@@ -297,6 +320,43 @@ def _add_model_findings(
                 ["Check that the model exists with `ollama list`."],
             )
         )
+
+    if model_info:
+        arch = model_info.get("general.architecture")
+        limit_raw = model_info.get(f"{arch}.context_length") if arch else None
+        limit: Optional[int] = None
+        if isinstance(limit_raw, (int, float)) and not isinstance(limit_raw, bool):
+            limit = int(limit_raw)
+        if limit and limit > 0:
+            requested_contexts: List[tuple] = []
+            env_ctx_raw = environment.get("OLLAMA_CONTEXT_LENGTH")
+            if env_ctx_raw:
+                try:
+                    requested_contexts.append(("OLLAMA_CONTEXT_LENGTH", int(env_ctx_raw)))
+                except ValueError:
+                    pass
+            for model in running:
+                if model.context_length and models_match(model.name, selected):
+                    requested_contexts.append((f"running model {model.name}", model.context_length))
+            offenders = [
+                (source, value) for source, value in requested_contexts if value > limit
+            ]
+            if offenders:
+                detail = ", ".join(f"{source}={value}" for source, value in offenders)
+                findings.append(
+                    Finding(
+                        "warn",
+                        "context_exceeds_model",
+                        (
+                            f"Configured context exceeds the model's trained context length "
+                            f"({limit}): {detail}. Prompts may be truncated or quality may degrade."
+                        ),
+                        [
+                            f"Lower the context to {limit} (for example `OLLAMA_CONTEXT_LENGTH={limit}`).",
+                            "Use `options.num_ctx` to request a smaller context per call.",
+                        ],
+                    )
+                )
 
     kv_estimates: Dict[int, Optional[KvCacheEstimate]] = {}
     if model_info:
@@ -406,6 +466,67 @@ def _add_environment_findings(environment: Dict[str, str], findings: List[Findin
                     ],
                 )
             )
+    raw_max_loaded = environment.get("OLLAMA_MAX_LOADED_MODELS")
+    if raw_max_loaded:
+        try:
+            max_loaded = int(raw_max_loaded)
+        except ValueError:
+            max_loaded = None
+        if max_loaded is not None and max_loaded > 1:
+            findings.append(
+                Finding(
+                    "info",
+                    "max_loaded_models",
+                    (
+                        f"OLLAMA_MAX_LOADED_MODELS={max_loaded} can keep up to "
+                        f"{max_loaded} models loaded in memory, competing for VRAM."
+                    ),
+                    [
+                        "Set `OLLAMA_MAX_LOADED_MODELS=1` for single-model local setups."
+                    ],
+                )
+            )
+
+
+def _add_log_findings(
+    scan_logs_flag: bool,
+    ollama_log_path: Optional[str],
+    findings: List[Finding],
+) -> None:
+    if not scan_logs_flag and not ollama_log_path:
+        return
+    paths = [Path(ollama_log_path)] if ollama_log_path else default_ollama_log_paths()
+    descriptions = {
+        "ollama_log_cuda_fallback": (
+            "CUDA/GPU initialization problems or CPU fallback",
+            [
+                "Update the NVIDIA driver and Ollama to the latest versions.",
+                "Check that CUDA is available and inspect logs with `OLLAMA_DEBUG=1`.",
+            ],
+        ),
+        "ollama_log_memory_error": (
+            "GPU memory allocation errors",
+            [
+                "Reduce context size, quantization level or the number of loaded models.",
+                "Close GPU-heavy applications and rerun `gpu-doctor scan`.",
+            ],
+        ),
+    }
+    for log_finding in scan_ollama_logs(paths):
+        description, advice = descriptions.get(
+            log_finding.code, ("warnings", [])
+        )
+        findings.append(
+            Finding(
+                "warn",
+                log_finding.code,
+                (
+                    f"Ollama log {log_finding.log_name} contains {description} "
+                    f"({log_finding.matches} matching lines)."
+                ),
+                advice,
+            )
+        )
 
 
 def _add_wddm_findings(
@@ -579,6 +700,8 @@ def scan(
     wddm_memory: Any = AUTO_WDDM,
     llama_host: Optional[str] = None,
     llama_cpp: Any = AUTO_LLAMA,
+    scan_logs: bool = False,
+    ollama_log_path: Optional[str] = None,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
@@ -665,6 +788,7 @@ def scan(
             contexts=context_list,
             findings=findings,
             free_bytes=free_bytes,
+            environment=env_overrides,
         )
 
     benchmark_result: Optional[BenchmarkResult] = None
@@ -695,6 +819,7 @@ def scan(
             )
 
     _add_environment_findings(env_overrides, findings)
+    _add_log_findings(scan_logs or bool(ollama_log_path), ollama_log_path, findings)
     _add_wddm_findings(gpus, wddm, findings)
     _add_process_attribution_findings(wddm, findings)
     _add_llama_cpp_findings(llama_info, findings, free_bytes)
