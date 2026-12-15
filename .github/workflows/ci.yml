@@ -10,12 +10,20 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+        python-version: ["3.9", "3.12"]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify required repository files
-        run: |
-          for f in README.md AGENTS.md LICENSE .gitignore .gitattributes; do
-            test -f "$f" || { echo "Missing required file: $f"; exit 1; }
-          done
-          echo "Scaffold checks passed."
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Check CLI help
+        run: gpu-doctor --help

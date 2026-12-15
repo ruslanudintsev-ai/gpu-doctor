@@ -1,0 +1,396 @@
+"""Diagnostic rules for local LLM hardware and Ollama configuration."""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from .gpu import GpuInfo, GpuProcess, NvidiaSmiError, query_gpus, query_processes
+from .kv import KvCacheEstimate, estimate_kv_cache
+from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
+
+DEFAULT_CONTEXTS = (2048, 4096, 8192, 16384)
+GIB = 1024.0 ** 3
+
+
+@dataclass
+class Finding:
+    severity: str  # ok | info | warn | error
+    code: str
+    message: str
+    advice: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "severity": self.severity,
+            "code": self.code,
+            "message": self.message,
+            "advice": list(self.advice),
+        }
+
+
+@dataclass
+class ScanReport:
+    gpus: List[GpuInfo]
+    processes: List[GpuProcess]
+    gpu_error: Optional[str]
+    ollama_host: str
+    ollama_version: Optional[str]
+    ollama_error: Optional[str]
+    running: List[RunningModel]
+    installed: List[OllamaModel]
+    selected_model: Optional[str]
+    model_info: Optional[Dict[str, Any]]
+    kv_estimates: Dict[int, Optional[KvCacheEstimate]]
+    findings: List[Finding]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "gpu": {
+                "detected": bool(self.gpus),
+                "error": self.gpu_error,
+                "devices": [
+                    {
+                        "name": gpu.name,
+                        "memory_total_mib": gpu.memory_total_mib,
+                        "memory_used_mib": gpu.memory_used_mib,
+                        "memory_free_mib": gpu.memory_free_mib,
+                        "driver_version": gpu.driver_version,
+                    }
+                    for gpu in self.gpus
+                ],
+                "processes": [
+                    {
+                        "pid": proc.pid,
+                        "process_name": proc.process_name,
+                        "used_memory_mib": proc.used_memory_mib,
+                    }
+                    for proc in self.processes
+                ],
+            },
+            "ollama": {
+                "host": self.ollama_host,
+                "version": self.ollama_version,
+                "error": self.ollama_error,
+            },
+            "models": {
+                "selected": self.selected_model,
+                "running": [
+                    {
+                        "name": model.name,
+                        "size_bytes": model.size_bytes,
+                        "size_vram_bytes": model.size_vram_bytes,
+                        "offload_ratio": model.offload_ratio,
+                        "context_length": model.context_length,
+                    }
+                    for model in self.running
+                ],
+                "installed": [
+                    {"name": model.name, "size_bytes": model.size_bytes} for model in self.installed
+                ],
+                "metadata_present": self.model_info is not None,
+            },
+            "kv_cache_gib_f16": {
+                str(context): (round(estimate.gib, 3) if estimate else None)
+                for context, estimate in sorted(self.kv_estimates.items())
+            },
+            "findings": [finding.to_dict() for finding in self.findings],
+        }
+
+
+def _normalise_model_name(name: str) -> str:
+    return name[: -len(":latest")] if name.endswith(":latest") else name
+
+
+def models_match(left: str, right: str) -> bool:
+    return _normalise_model_name(left) == _normalise_model_name(right)
+
+
+def diagnose_speed(tokens_per_second: Optional[float], fully_on_gpu: bool = True) -> Finding:
+    """Heuristic speed assessment; thresholds are intentionally conservative."""
+    if tokens_per_second is None:
+        return Finding("info", "speed_unknown", "Could not determine generation speed from the response.")
+    speed = f"{tokens_per_second:.1f} tok/s"
+    if not fully_on_gpu:
+        return Finding(
+            "warn",
+            "speed_slow_offload",
+            f"Generation speed is {speed} while part of the model runs on CPU.",
+            ["Fix partial CPU offload first: lower context, quantize KV cache or use a smaller model."],
+        )
+    if tokens_per_second < 3.0:
+        return Finding(
+            "warn",
+            "speed_very_slow",
+            f"Generation speed is {speed}, which is very slow for a fully GPU-resident model.",
+            ["Check nvidia-smi during generation and try a smaller context or model."],
+        )
+    if tokens_per_second < 8.0:
+        return Finding(
+            "info",
+            "speed_low",
+            f"Generation speed is {speed}; acceptable for large models, low for small ones.",
+        )
+    return Finding("ok", "speed_ok", f"Generation speed is {speed}.")
+
+
+def _add_model_findings(
+    client: OllamaClient,
+    installed: List[OllamaModel],
+    running: List[RunningModel],
+    gpus: List[GpuInfo],
+    requested_model: Optional[str],
+    contexts: List[int],
+    findings: List[Finding],
+) -> tuple:
+    selected: Optional[str] = requested_model
+    if not selected and running:
+        selected = running[0].name
+    if not selected and installed:
+        selected = installed[0].name
+
+    if not installed and not running:
+        findings.append(
+            Finding(
+                "info",
+                "no_models",
+                "Ollama is running, but no local models were found.",
+                ["Pull a model with `ollama pull <model>` and rerun the scan."],
+            )
+        )
+    else:
+        for model in running:
+            ratio = model.offload_ratio
+            if ratio is None:
+                continue
+            ctx_part = f" at context {model.context_length}" if model.context_length else ""
+            if ratio < 0.95:
+                offloaded_gib = max(0.0, model.size_bytes - model.size_vram_bytes) / GIB
+                findings.append(
+                    Finding(
+                        "warn",
+                        "partial_cpu_offload",
+                        (
+                            f"Partial CPU offload detected for {model.name}: "
+                            f"{ratio * 100:.0f}% of {model.size_bytes / GIB:.2f} GiB is on the GPU "
+                            f"({offloaded_gib:.2f} GiB in system RAM){ctx_part}."
+                        ),
+                        [
+                            "Reduce context size: `OLLAMA_CONTEXT_LENGTH=4096` (or `options.num_ctx=4096`).",
+                            "Enable KV-cache quantization: `OLLAMA_KV_CACHE_TYPE=q8_0` (about half the KV memory).",
+                            "Keep one request at a time: `OLLAMA_NUM_PARALLEL=1`.",
+                            "Use a smaller quantization/model or close other GPU applications.",
+                        ],
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        "ok",
+                        "model_fully_on_gpu",
+                        (
+                            f"{model.name} is fully on the GPU "
+                            f"({model.size_vram_bytes / GIB:.2f} GiB VRAM, "
+                            f"context {model.context_length or 'unknown'})."
+                        ),
+                    )
+                )
+
+        if not running:
+            findings.append(
+                Finding(
+                    "info",
+                    "no_model_loaded",
+                    "No model is currently loaded in Ollama.",
+                    ["Run a prompt or `ollama run <model>` first to inspect live offload."],
+                )
+            )
+
+    if not selected:
+        return selected, None, {}
+
+    model_info: Optional[Dict[str, Any]] = None
+    try:
+        model_info = client.show(selected)
+    except OllamaError as exc:
+        findings.append(
+            Finding(
+                "warn",
+                "model_inspection_failed",
+                f"Could not read metadata for {selected}: {exc}",
+                ["Check that the model exists with `ollama list`."],
+            )
+        )
+
+    kv_estimates: Dict[int, Optional[KvCacheEstimate]] = {}
+    if model_info:
+        for context in contexts:
+            kv_estimates[int(context)] = estimate_kv_cache(model_info, int(context), "f16")
+
+    weights_bytes = 0
+    for model in installed:
+        if models_match(model.name, selected):
+            weights_bytes = model.size_bytes
+            break
+    if not weights_bytes:
+        for model in running:
+            if models_match(model.name, selected):
+                weights_bytes = model.size_bytes
+                break
+
+    free_bytes = int(gpus[0].memory_free_mib * 1024 * 1024) if gpus else None
+    if model_info and free_bytes and weights_bytes and contexts:
+        reference = max(int(context) for context in contexts)
+        reference_est = kv_estimates.get(reference)
+        if reference_est is not None:
+            budget = free_bytes * 0.92
+            required = weights_bytes + reference_est.total_bytes
+            if required > budget:
+                fitting = [
+                    ctx
+                    for ctx in sorted(int(c) for c in contexts)
+                    if kv_estimates.get(ctx) is not None
+                    and weights_bytes + kv_estimates[ctx].total_bytes <= budget
+                ]
+                recommended = max(fitting) if fitting else min(int(c) for c in contexts)
+                advice = [
+                    f"Set context to {recommended}: `OLLAMA_CONTEXT_LENGTH={recommended}` "
+                    f"(or `options.num_ctx={recommended}`)."
+                ]
+                q8_est = estimate_kv_cache(model_info, reference, "q8_0")
+                if q8_est is not None:
+                    advice.append(
+                        f"Try `OLLAMA_KV_CACHE_TYPE=q8_0`: KV cache at {reference} drops from "
+                        f"{reference_est.gib:.2f} GiB to {q8_est.gib:.2f} GiB."
+                    )
+                findings.append(
+                    Finding(
+                        "warn",
+                        "context_pressure",
+                        (
+                            f"Context {reference} may exceed free VRAM for {selected}: "
+                            f"{reference_est.gib:.2f} GiB estimated KV cache + "
+                            f"{weights_bytes / GIB:.2f} GiB weights vs "
+                            f"{free_bytes / GIB:.2f} GiB free."
+                        ),
+                        advice,
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        "ok",
+                        "context_fits",
+                        (
+                            f"Estimated memory at context {reference} fits in free VRAM "
+                            f"({reference_est.gib:.2f} GiB KV cache + "
+                            f"{weights_bytes / GIB:.2f} GiB weights vs "
+                            f"{free_bytes / GIB:.2f} GiB free)."
+                        ),
+                    )
+                )
+    elif model_info and free_bytes and weights_bytes and not running:
+        if weights_bytes > free_bytes * 0.95:
+            findings.append(
+                Finding(
+                    "warn",
+                    "model_larger_than_free_vram",
+                    (
+                        f"{selected} weights ({weights_bytes / GIB:.2f} GiB) exceed free VRAM "
+                        f"({free_bytes / GIB:.2f} GiB). The model will spill to system RAM."
+                    ),
+                    [
+                        "Use a smaller quantization or model that fits in VRAM.",
+                        "Close GPU applications that consume VRAM and rerun the scan.",
+                    ],
+                )
+            )
+
+    return selected, model_info, kv_estimates
+
+
+def scan(
+    client: OllamaClient,
+    nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    nvidia_smi_executable: str = "nvidia-smi",
+    model: Optional[str] = None,
+    contexts: Sequence[int] = DEFAULT_CONTEXTS,
+) -> ScanReport:
+    """Collect GPU and Ollama state and build a diagnostic report."""
+    context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
+
+    gpus: List[GpuInfo] = []
+    gpu_error: Optional[str] = None
+    try:
+        gpus = query_gpus(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+    except NvidiaSmiError as exc:
+        gpu_error = str(exc)
+    processes = (
+        query_processes(runner=nvidia_smi_runner, executable=nvidia_smi_executable) if gpus else []
+    )
+
+    findings: List[Finding] = []
+    if not gpus:
+        advice = ["Install or update the NVIDIA driver so that `nvidia-smi` works."]
+        if gpu_error:
+            advice.append(f"nvidia-smi error: {gpu_error}")
+        findings.append(
+            Finding(
+                "warn",
+                "gpu_not_found",
+                "No NVIDIA GPU was detected through nvidia-smi.",
+                advice,
+            )
+        )
+
+    ollama_version: Optional[str] = None
+    ollama_error: Optional[str] = None
+    installed: List[OllamaModel] = []
+    running: List[RunningModel] = []
+    try:
+        ollama_version = client.version()
+        installed = client.list_models()
+        running = client.running_models()
+    except OllamaError as exc:
+        ollama_error = str(exc)
+        findings.append(
+            Finding(
+                "warn",
+                "ollama_unreachable",
+                f"Ollama API is not reachable: {exc}",
+                [
+                    "Start Ollama (`ollama serve` or the desktop app) and rerun the scan.",
+                    "Use `--host` if Ollama listens on a different address.",
+                ],
+            )
+        )
+
+    selected_model: Optional[str] = None
+    model_info: Optional[Dict[str, Any]] = None
+    kv_estimates: Dict[int, Optional[KvCacheEstimate]] = {}
+    if not ollama_error:
+        selected_model, model_info, kv_estimates = _add_model_findings(
+            client=client,
+            installed=installed,
+            running=running,
+            gpus=gpus,
+            requested_model=model,
+            contexts=context_list,
+            findings=findings,
+        )
+
+    return ScanReport(
+        gpus=gpus,
+        processes=processes,
+        gpu_error=gpu_error,
+        ollama_host=client.host,
+        ollama_version=ollama_version,
+        ollama_error=ollama_error,
+        running=running,
+        installed=installed,
+        selected_model=selected_model,
+        model_info=model_info,
+        kv_estimates=kv_estimates,
+        findings=findings,
+    )
