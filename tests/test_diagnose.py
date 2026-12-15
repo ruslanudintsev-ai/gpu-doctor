@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 from gpu_doctor.diagnose import ScanReport, diagnose_speed, scan
+from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
 from gpu_doctor.report import format_report
 from gpu_doctor.windows import GpuAdapterMemory, GpuProcessMemory, WddmMemoryInfo
@@ -104,9 +105,13 @@ def finding_codes(report: ScanReport) -> List[str]:
 
 class NoWddmMixin:
     def setUp(self) -> None:
-        patcher = mock.patch("gpu_doctor.diagnose.query_wddm_memory", return_value=None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        patchers = [
+            mock.patch("gpu_doctor.diagnose.query_wddm_memory", return_value=None),
+            mock.patch("gpu_doctor.diagnose.probe_llama_cpp", return_value=None),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
 
 class ScanTests(NoWddmMixin, unittest.TestCase):
@@ -306,7 +311,7 @@ class SpeedTests(unittest.TestCase):
         self.assertEqual(diagnose_speed(30.0, False).code, "speed_slow_offload")
 
 
-class WddmDiagnosticTests(unittest.TestCase):
+class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
     def make_wddm(self, dedicated_gib: float, shared_gib: float) -> WddmMemoryInfo:
         adapter = GpuAdapterMemory(
             name="luid_0x00000000_0x0000D6B0_phys_0",
@@ -393,6 +398,51 @@ class WddmDiagnosticTests(unittest.TestCase):
         self.assertIn("Windows GPU memory (WDDM):", text)
         self.assertIn("chrome (pid 1234)", text)
         self.assertIn("dedicated: 0.44 GiB", text)
+
+
+class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):
+    def test_llama_cpp_info_and_slots_are_reported(self) -> None:
+        client = FakeClient(error="connection refused")
+        llama_info = LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="qwen2.5",
+            n_ctx=8192,
+            total_slots=2,
+            build_info="b4500",
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            llama_cpp=llama_info,
+        )
+        codes = finding_codes(report)
+        self.assertIn("llama_cpp_ready", codes)
+        self.assertIn("llama_cpp_slots", codes)
+        self.assertEqual(report.to_dict()["llama_cpp"]["n_ctx"], 8192)
+        text = format_report(report)
+        self.assertIn("llama.cpp: http://127.0.0.1:8080 (qwen2.5)", text)
+        self.assertIn("n_ctx=8192, slots=2, build b4500", text)
+
+    def test_explicit_llama_host_unreachable_warns(self) -> None:
+        client = FakeClient(error="connection refused")
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            llama_host="http://127.0.0.1:9999",
+        )
+        self.assertIn("llama_cpp_unreachable", finding_codes(report))
+
+    def test_auto_probe_failure_is_silent(self) -> None:
+        client = FakeClient(error="connection refused")
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+        )
+        self.assertNotIn("llama_cpp_unreachable", finding_codes(report))
+        self.assertIsNone(report.to_dict()["llama_cpp"])
 
 
 if __name__ == "__main__":

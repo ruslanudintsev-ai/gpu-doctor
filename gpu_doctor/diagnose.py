@@ -17,12 +17,14 @@ from .gpu import (
     query_processes,
 )
 from .kv import KvCacheEstimate, estimate_kv_cache
+from .llama_cpp import LlamaCppInfo, probe_llama_cpp
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
 from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
 
 DEFAULT_CONTEXTS = (2048, 4096, 8192, 16384)
 GIB = 1024.0 ** 3
 AUTO_WDDM = object()
+AUTO_LLAMA = object()
 
 
 @dataclass
@@ -59,6 +61,7 @@ class ScanReport:
     environment: Dict[str, str] = field(default_factory=dict)
     benchmark: Optional[BenchmarkResult] = None
     wddm: Optional[WddmMemoryInfo] = None
+    llama_cpp: Optional[LlamaCppInfo] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -114,6 +117,7 @@ class ScanReport:
             "environment": dict(self.environment),
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
             "wddm": _wddm_to_dict(self.wddm),
+            "llama_cpp": self.llama_cpp.to_dict() if self.llama_cpp is not None else None,
             "findings": [finding.to_dict() for finding in self.findings],
         }
 
@@ -424,6 +428,48 @@ def _add_wddm_findings(
         )
 
 
+def _add_llama_cpp_findings(
+    llama_info: Optional[LlamaCppInfo],
+    findings: List[Finding],
+) -> None:
+    if llama_info is None:
+        return
+    context_part = f"n_ctx={llama_info.n_ctx}" if llama_info.n_ctx is not None else "n_ctx=unknown"
+    slots_part = (
+        f", slots={llama_info.total_slots}" if llama_info.total_slots is not None else ""
+    )
+    build_part = f", build {llama_info.build_info}" if llama_info.build_info else ""
+    findings.append(
+        Finding(
+            "ok",
+            "llama_cpp_ready",
+            (
+                f"llama.cpp server at {llama_info.host} is serving {llama_info.display_name} "
+                f"({context_part}{slots_part}{build_part})."
+            ),
+        )
+    )
+    if llama_info.total_slots is not None and llama_info.total_slots > 1:
+        detail = ""
+        if llama_info.n_ctx is not None:
+            total_ctx = llama_info.n_ctx * llama_info.total_slots
+            detail = (
+                f"; each slot has n_ctx={llama_info.n_ctx} "
+                f"(total KV capacity about {total_ctx} tokens)"
+            )
+        findings.append(
+            Finding(
+                "info",
+                "llama_cpp_slots",
+                f"llama.cpp server runs {llama_info.total_slots} parallel slots{detail}.",
+                [
+                    "For single-user local inference start llama-server with `--parallel 1` "
+                    "to avoid multiplying KV-cache memory."
+                ],
+            )
+        )
+
+
 def scan(
     client: OllamaClient,
     nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
@@ -434,6 +480,8 @@ def scan(
     benchmark_tokens: int = 32,
     environment: Optional[Dict[str, str]] = None,
     wddm_memory: Any = AUTO_WDDM,
+    llama_host: Optional[str] = None,
+    llama_cpp: Any = AUTO_LLAMA,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
@@ -466,6 +514,21 @@ def scan(
                 "gpu_not_found",
                 "No NVIDIA GPU was detected through nvidia-smi.",
                 advice,
+            )
+        )
+
+    llama_info: Optional[LlamaCppInfo] = None
+    if llama_cpp is not AUTO_LLAMA:
+        llama_info = llama_cpp
+    else:
+        llama_info = probe_llama_cpp(llama_host)
+    if llama_host is not None and llama_info is None:
+        findings.append(
+            Finding(
+                "warn",
+                "llama_cpp_unreachable",
+                f"llama.cpp server is not reachable at {llama_host}.",
+                ["Start llama-server or pass the correct `--llama-host` URL."],
             )
         )
 
@@ -536,6 +599,7 @@ def scan(
 
     _add_environment_findings(env_overrides, findings)
     _add_wddm_findings(gpus, wddm, findings)
+    _add_llama_cpp_findings(llama_info, findings)
 
     return ScanReport(
         gpus=gpus,
@@ -554,4 +618,5 @@ def scan(
         environment=env_overrides,
         benchmark=benchmark_result,
         wddm=wddm,
+        llama_cpp=llama_info,
     )

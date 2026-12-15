@@ -93,6 +93,7 @@ def tune(
         benchmark=False,
         environment={},
         wddm_memory=wddm_memory,
+        llama_cpp=None,
     )
     if report.ollama_error:
         raise OllamaError(report.ollama_error)
