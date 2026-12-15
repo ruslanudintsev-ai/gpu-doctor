@@ -25,6 +25,8 @@ COMMAND_OPTIONS: Dict[str, List[str]] = {
         "--contexts",
         "--timeout",
         "--llama-host",
+        "--lmstudio-host",
+        "--vllm-host",
         "--benchmark",
         "--tokens",
         "--json",

@@ -147,6 +147,40 @@ def _as_int(value: Any) -> int:
         return 0
 
 
+def run_openai_benchmark(
+    client: Any,
+    model: str,
+    tokens: int = 32,
+    num_ctx: Optional[int] = None,
+    prompt: str = BENCH_PROMPT,
+) -> BenchmarkResult:
+    """Benchmark LM Studio or vLLM through the OpenAI-compatible chat API."""
+    started = time.perf_counter()
+    response = client.chat_completion(model, prompt, max_tokens=tokens)
+    wall_time = time.perf_counter() - started
+    usage = response.get("usage") if isinstance(response, dict) else None
+    if not isinstance(usage, dict):
+        usage = {}
+    generated = _as_int(usage.get("completion_tokens"))
+    eval_duration_s = wall_time
+    tokens_per_second: Optional[float] = None
+    if generated > 0 and eval_duration_s > 0:
+        tokens_per_second = generated / eval_duration_s
+    return BenchmarkResult(
+        model=model,
+        num_ctx=num_ctx,
+        generated_tokens=generated,
+        eval_duration_s=eval_duration_s,
+        wall_time_s=wall_time,
+        tokens_per_second=tokens_per_second,
+        runs=1,
+        median_tokens_per_second=tokens_per_second,
+        min_tokens_per_second=tokens_per_second,
+        max_tokens_per_second=tokens_per_second,
+        samples_tok_s=[tokens_per_second] if tokens_per_second is not None else [],
+    )
+
+
 def run_llama_cpp_benchmark(
     client: Any,
     model: str = "llama.cpp",

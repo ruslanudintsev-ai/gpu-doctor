@@ -51,6 +51,10 @@ gpu-doctor fit path/to/model.gguf
 gpu-doctor fit path/to/models-directory
 gpu-doctor fit --size 4.5GiB
 gpu-doctor scan --llama-host http://127.0.0.1:8080
+gpu-doctor scan --lmstudio-host http://127.0.0.1:1234
+gpu-doctor scan --vllm-host http://127.0.0.1:8000
+gpu-doctor benchmark --backend lmstudio --host http://127.0.0.1:1234 --tokens 64
+gpu-doctor benchmark --backend vllm --host http://127.0.0.1:8000 --tokens 64
 gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 64
 gpu-doctor rules
 gpu-doctor rules --json
@@ -66,6 +70,8 @@ For automation: `--fail-on info|warn|error` exits with code 1 when findings at o
 llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server, adds benchmark-driven guidance (healthy current flags vs slow despite fitting) and prints a suggested `llama-server` restart command.
 
 Runtime and log diagnostics: `scan --scan-logs` checks default Ollama log locations (or `--ollama-log PATH`) for CUDA/GPU initialization failures, CPU fallback messages and GPU memory allocation errors. On Windows, `scan --gpu-events` checks the System event log for GPU driver timeout/reset events, and WDDM process attribution includes command lines (redacted by `--redact`). `scan` also warns when multiple models are loaded at once (`multiple_loaded_models`), when `OLLAMA_MAX_LOADED_MODELS > 1`, and when configured/running context exceeds the model's trained context length (`context_exceeds_model`). Windows user registry environment values are merged with the process environment when reading `OLLAMA_*` overrides.
+
+Additional runtimes: `scan` auto-probes LM Studio (`http://127.0.0.1:1234`) and vLLM (`http://127.0.0.1:8000`), or uses `--lmstudio-host`/`--vllm-host`, reporting loaded model, state and context metadata (`lmstudio_ready`, `vllm_ready`). `benchmark --backend lmstudio|vllm` measures tokens/s through the OpenAI-compatible chat API. When no supported runtime API is reachable, WDDM process attribution still reports large GPU consumers (`generic_process_vram`). Context size is controlled by the LM Studio/vLLM server, so `--contexts`/`--num-ctx` are rejected for those backends.
 
 Diagnostic finding codes are documented in [docs/RULES.md](docs/RULES.md) and exported machine-readably via `gpu-doctor rules --json`. Regression fixtures in `tests/fixtures/` replay representative reported-issue scenarios.
 

@@ -8,6 +8,7 @@ from unittest import mock
 from gpu_doctor.diagnose import ScanReport, diagnose_speed, scan
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
+from gpu_doctor.openai_compat import OpenAICompatInfo, OpenAICompatModel
 from gpu_doctor.report import format_report
 from gpu_doctor.windows import (
     GpuAdapterMemory,
@@ -115,6 +116,7 @@ class NoWddmMixin:
         patchers = [
             mock.patch("gpu_doctor.diagnose.query_wddm_memory", return_value=None),
             mock.patch("gpu_doctor.diagnose.probe_llama_cpp", return_value=None),
+            mock.patch("gpu_doctor.diagnose.probe_openai_compat", return_value=None),
         ]
         for patcher in patchers:
             patcher.start()
@@ -551,6 +553,88 @@ class WddmDiagnosticTests(NoWddmMixin, unittest.TestCase):
         self.assertIn("gpu_driver_reset_events", codes)
         self.assertEqual(report.to_dict()["gpu_events"]["events"][0]["event_id"], 4101)
         self.assertIn("GPU driver events (last 7 days):", format_report(report))
+
+
+class OpenAICompatRuntimeTests(NoWddmMixin, unittest.TestCase):
+    def test_lmstudio_and_vllm_ready(self) -> None:
+        client = FakeClient(error="connection refused")
+        lmstudio = OpenAICompatInfo(
+            kind="lmstudio",
+            host="http://127.0.0.1:1234",
+            models=[
+                OpenAICompatModel(
+                    id="qwen2.5-7b",
+                    state="loaded",
+                    max_context_length=32768,
+                    loaded_context_length=8192,
+                )
+            ],
+            loaded_model="qwen2.5-7b",
+        )
+        vllm = OpenAICompatInfo(
+            kind="vllm",
+            host="http://127.0.0.1:8000",
+            models=[
+                OpenAICompatModel(id="meta-llama/Llama-3.1-8B", max_context_length=131072)
+            ],
+            loaded_model="meta-llama/Llama-3.1-8B",
+        )
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            lmstudio=lmstudio,
+            vllm=vllm,
+        )
+        codes = finding_codes(report)
+        self.assertIn("lmstudio_ready", codes)
+        self.assertIn("vllm_ready", codes)
+        self.assertEqual(report.to_dict()["lmstudio"]["loaded_model"], "qwen2.5-7b")
+        self.assertEqual(
+            report.to_dict()["vllm"]["models"][0]["max_context_length"], 131072
+        )
+        text = format_report(report)
+        self.assertIn("LM Studio: http://127.0.0.1:1234 (qwen2.5-7b)", text)
+        self.assertIn("loaded_ctx=8192", text)
+        self.assertIn("vLLM: http://127.0.0.1:8000 (meta-llama/Llama-3.1-8B)", text)
+        redacted = report.to_dict(redact=True)
+        self.assertEqual(redacted["lmstudio"]["host"], "http://<redacted>")
+        self.assertEqual(redacted["vllm"]["host"], "http://<redacted>")
+
+    def test_explicit_runtime_hosts_unreachable(self) -> None:
+        client = FakeClient(error="connection refused")
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            lmstudio_host="http://127.0.0.1:9999",
+            vllm_host="http://127.0.0.1:9998",
+        )
+        codes = finding_codes(report)
+        self.assertIn("lmstudio_unreachable", codes)
+        self.assertIn("vllm_unreachable", codes)
+
+    def test_generic_process_vram_without_runtime(self) -> None:
+        adapter = GpuAdapterMemory(
+            name="luid_0x00000000_0x0000D6B0_phys_0",
+            dedicated_usage_bytes=int(0.4 * GIB),
+            shared_usage_bytes=0,
+        )
+        process = GpuProcessMemory(
+            pid=555,
+            process_name="unknown-runtime",
+            dedicated_usage_bytes=int(0.3 * GIB),
+            shared_usage_bytes=0,
+            adapter_id="luid_0x00000000_0x0000D6B0_phys_0",
+        )
+        client = FakeClient(error="connection refused")
+        report = scan(
+            client,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            environment={},
+            wddm_memory=WddmMemoryInfo(adapters=[adapter], processes=[process]),
+        )
+        self.assertIn("generic_process_vram", finding_codes(report))
 
 
 class LlamaCppScanTests(NoWddmMixin, unittest.TestCase):

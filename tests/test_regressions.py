@@ -163,6 +163,8 @@ class RegressionFixtureTests(unittest.TestCase):
                     llama_cpp=make_llama_info(fixture.get("llama_cpp")),
                     benchmark=bool(fixture.get("benchmark")),
                     benchmark_tokens=int(fixture.get("benchmark_tokens", 16)),
+                    lmstudio=None,
+                    vllm=None,
                 )
                 codes = {finding.code for finding in report.findings}
                 for expected in fixture.get("expected_codes", []):

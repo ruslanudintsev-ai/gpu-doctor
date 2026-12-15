@@ -209,6 +209,36 @@ RULES: Tuple[Rule, ...] = (
         "llama-cpp",
         "The llama.cpp model size exceeds estimated free VRAM and may spill layers to CPU.",
     ),
+    Rule(
+        "lmstudio_ready",
+        "ok",
+        "runtime",
+        "LM Studio local server was reached and its model metadata collected.",
+    ),
+    Rule(
+        "lmstudio_unreachable",
+        "warn",
+        "runtime",
+        "An explicitly configured LM Studio server URL could not be reached.",
+    ),
+    Rule(
+        "vllm_ready",
+        "ok",
+        "runtime",
+        "vLLM server was reached and its model metadata collected.",
+    ),
+    Rule(
+        "vllm_unreachable",
+        "warn",
+        "runtime",
+        "An explicitly configured vLLM server URL could not be reached.",
+    ),
+    Rule(
+        "generic_process_vram",
+        "info",
+        "runtime",
+        "A GPU process uses significant VRAM while no supported runtime API was detected.",
+    ),
 )
 
 RULES_BY_CODE: Dict[str, Rule] = {rule.code: rule for rule in RULES}

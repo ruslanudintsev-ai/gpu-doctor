@@ -11,6 +11,7 @@ from gpu_doctor.cli import main, parse_contexts
 from gpu_doctor.diagnose import Finding, ScanReport
 from gpu_doctor.llama_cpp import LlamaCppInfo
 from gpu_doctor.ollama import OllamaModel, RunningModel
+from gpu_doctor.openai_compat import OpenAICompatInfo, OpenAICompatModel
 
 
 class ContextParsingTests(unittest.TestCase):
@@ -96,6 +97,56 @@ class CliTests(unittest.TestCase):
                 code = main(["scan", "--gpu-events"])
         self.assertEqual(code, 0)
         self.assertTrue(scan_mock.call_args.kwargs["check_gpu_events"])
+
+    def test_scan_runtime_host_flags_forwarded(self) -> None:
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.scan", return_value=self.dummy_report()) as scan_mock:
+            with contextlib.redirect_stdout(out):
+                code = main(
+                    [
+                        "scan",
+                        "--lmstudio-host",
+                        "http://127.0.0.1:1234",
+                        "--vllm-host",
+                        "http://127.0.0.1:8000",
+                    ]
+                )
+        self.assertEqual(code, 0)
+        self.assertEqual(scan_mock.call_args.kwargs["lmstudio_host"], "http://127.0.0.1:1234")
+        self.assertEqual(scan_mock.call_args.kwargs["vllm_host"], "http://127.0.0.1:8000")
+
+    def test_benchmark_lmstudio_backend(self) -> None:
+        result = BenchmarkResult(
+            model="qwen2.5-7b",
+            num_ctx=None,
+            generated_tokens=8,
+            eval_duration_s=1.0,
+            wall_time_s=1.1,
+            tokens_per_second=8.0,
+        )
+        info = OpenAICompatInfo(
+            kind="lmstudio",
+            host="http://127.0.0.1:1234",
+            models=[OpenAICompatModel(id="qwen2.5-7b", state="loaded")],
+            loaded_model="qwen2.5-7b",
+        )
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.OpenAICompatClient") as client_cls, mock.patch(
+            "gpu_doctor.cli.run_openai_benchmark", return_value=result
+        ) as bench:
+            client_cls.return_value.info.return_value = info
+            with contextlib.redirect_stdout(out):
+                code = main(["benchmark", "--backend", "lmstudio", "--tokens", "8"])
+        self.assertEqual(code, 0)
+        self.assertEqual(bench.call_count, 1)
+        self.assertIn("Benchmark: qwen2.5-7b", out.getvalue())
+
+    def test_benchmark_lmstudio_rejects_context_override(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["benchmark", "--backend", "vllm", "--contexts", "4096"])
+        self.assertEqual(code, 2)
+        self.assertIn("managed by the vllm server", err.getvalue())
 
     def test_scan_export_env_dry_run(self) -> None:
         report = self.dummy_report(

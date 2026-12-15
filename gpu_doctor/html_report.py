@@ -294,6 +294,26 @@ def render_html_report(report: ScanReport, redact: bool = False) -> str:
             )
         )
 
+    for key, label in (("lmstudio", "LM Studio"), ("vllm", "vLLM")):
+        runtime = data.get(key)
+        if not runtime:
+            continue
+        parts.append(f"<h2>{_esc(label)}</h2>")
+        rows = [
+            ["Host", runtime.get("host")],
+            ["Loaded model", runtime.get("loaded_model") or "-"],
+        ]
+        for model in runtime.get("models") or []:
+            rows.append(
+                [
+                    f"Model {model.get('id')}",
+                    f"state={model.get('state') or '-'}, "
+                    f"loaded_ctx={model.get('loaded_context_length') or '-'}, "
+                    f"max_ctx={model.get('max_context_length') or '-'}",
+                ]
+            )
+        parts.append(_table(["Field", "Value"], rows))
+
     kv = data.get("kv_cache_gib_f16") or {}
     if kv:
         parts.append("<h2>KV cache estimates (f16)</h2>")

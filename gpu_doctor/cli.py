@@ -12,6 +12,7 @@ from . import __version__
 from .benchmark import (
     run_benchmark,
     run_llama_cpp_benchmark,
+    run_openai_benchmark,
     summarize_benchmarks,
 )
 from .compare import compare_reports
@@ -23,6 +24,12 @@ from .fixes import recommend_env, render_env_script
 from .html_report import render_html_report
 from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
+from .openai_compat import (
+    DEFAULT_LMSTUDIO_HOST,
+    DEFAULT_VLLM_HOST,
+    OpenAICompatClient,
+    OpenAICompatError,
+)
 from .report import (
     format_benchmark,
     format_comparison,
@@ -116,8 +123,10 @@ def _resolve_tokens(
 
 def _resolve_backend(raw: Optional[str], config: Dict[str, Any]) -> str:
     backend = raw or config.get("backend") or "ollama"
-    if backend not in ("ollama", "llama-cpp"):
-        raise ValueError("Config 'backend' must be 'ollama' or 'llama-cpp'")
+    if backend not in ("ollama", "llama-cpp", "lmstudio", "vllm"):
+        raise ValueError(
+            "Config 'backend' must be 'ollama', 'llama-cpp', 'lmstudio' or 'vllm'"
+        )
     return backend
 
 
@@ -133,7 +142,13 @@ def _resolve_host(raw: Optional[str], config: Dict[str, Any], backend: str) -> s
         return raw
     if backend == "ollama":
         return _config_string(config, "host") or DEFAULT_HOST
-    return _config_string(config, "llama_host") or DEFAULT_LLAMA_HOST
+    if backend == "llama-cpp":
+        return _config_string(config, "llama_host") or DEFAULT_LLAMA_HOST
+    if backend == "lmstudio":
+        return _config_string(config, "lmstudio_host") or DEFAULT_LMSTUDIO_HOST
+    if backend == "vllm":
+        return _config_string(config, "vllm_host") or DEFAULT_VLLM_HOST
+    return DEFAULT_HOST
 
 
 def _resolve_nvidia_smi(raw: Optional[str], config: Dict[str, Any]) -> str:
@@ -173,6 +188,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--llama-host",
         default=None,
         help="llama.cpp server URL (default: config llama_host or auto-probe http://127.0.0.1:8080)",
+    )
+    scan_parser.add_argument(
+        "--lmstudio-host",
+        default=None,
+        help="LM Studio server URL (default: config lmstudio_host or auto-probe http://127.0.0.1:1234)",
+    )
+    scan_parser.add_argument(
+        "--vllm-host",
+        default=None,
+        help="vLLM server URL (default: config vllm_host or auto-probe http://127.0.0.1:8000)",
     )
     scan_parser.add_argument(
         "--scan-logs",
@@ -255,7 +280,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_parser.add_argument(
         "--backend",
-        choices=["ollama", "llama-cpp"],
+        choices=["ollama", "llama-cpp", "lmstudio", "vllm"],
         default=None,
         help="Runtime to benchmark (default: config backend or ollama)",
     )
@@ -430,6 +455,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if args.llama_host is not None
                 else _config_string(config, "llama_host")
             )
+            lmstudio_host = (
+                args.lmstudio_host
+                if args.lmstudio_host is not None
+                else _config_string(config, "lmstudio_host")
+            )
+            vllm_host = (
+                args.vllm_host
+                if args.vllm_host is not None
+                else _config_string(config, "vllm_host")
+            )
             client = OllamaClient(host, timeout=timeout)
             report = scan(
                 client,
@@ -439,6 +474,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 benchmark=args.benchmark,
                 benchmark_tokens=tokens,
                 llama_host=llama_host,
+                lmstudio_host=lmstudio_host,
+                vllm_host=vllm_host,
                 scan_logs=args.scan_logs,
                 ollama_log_path=args.ollama_log,
                 check_gpu_events=args.gpu_events,
@@ -537,6 +574,49 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print("Error: --runs must be positive.", file=sys.stderr)
                 return 2
             timeout = _resolve_timeout(args.timeout, config, 120.0)
+            if backend in ("lmstudio", "vllm"):
+                if args.contexts or args.num_ctx is not None:
+                    print(
+                        "Error: --contexts/--num-ctx are managed by the "
+                        f"{backend} server, not the benchmark client.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                host = _resolve_host(args.host, config, backend)
+                runtime_client = OpenAICompatClient(host, timeout=timeout)
+                runtime_info = runtime_client.info(backend)
+                model = (
+                    args.model
+                    or runtime_info.loaded_model
+                    or (runtime_info.models[0].id if runtime_info.models else None)
+                )
+                if not model:
+                    print(
+                        f"Error: no model found in {backend} server. Load one first or pass --model.",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if args.warmup:
+                    run_openai_benchmark(runtime_client, model, tokens=tokens)
+                samples = [
+                    run_openai_benchmark(runtime_client, model, tokens=tokens)
+                    for _ in range(args.runs)
+                ]
+                runtime_result = summarize_benchmarks(samples, model=model, num_ctx=None)
+                if args.json:
+                    print(
+                        json.dumps(
+                            {
+                                "schema_version": SCHEMA_VERSION,
+                                "results": [runtime_result.to_dict()],
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        )
+                    )
+                else:
+                    print(format_benchmark(runtime_result))
+                return 0
             if backend == "llama-cpp":
                 if args.contexts or args.num_ctx is not None:
                     print(
@@ -627,6 +707,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         if args.command == "tune":
             backend = _resolve_backend(args.backend, config)
+            if backend not in ("ollama", "llama-cpp"):
+                raise ValueError("tune supports --backend ollama or llama-cpp.")
             tokens = _resolve_tokens(args.tokens, config, 32)
             if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
@@ -727,6 +809,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     except LlamaCppError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except OpenAICompatError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
