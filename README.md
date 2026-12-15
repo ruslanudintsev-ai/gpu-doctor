@@ -18,7 +18,13 @@ cd gpu-doctor
 python -m pip install -e .
 ```
 
-No third-party Python dependencies; requires Python 3.9+.
+No third-party Python dependencies; requires Python 3.9+. On tagged releases
+`v*`, GitHub Actions builds sdist/wheel, a standalone Windows `gpu-doctor.exe`
+and attaches them to the GitHub Release.
+
+Docs: [diagnostic rules](docs/RULES.md) · [JSON schema](docs/JSON_SCHEMA.md) ·
+[roadmap](ROADMAP.md) · [contributing](CONTRIBUTING.md) ·
+[docs site](https://ruslanudintsev-ai.github.io/gpu-doctor/)
 
 ## Usage
 
@@ -153,7 +159,7 @@ With no `--shell`, the shell is detected from the environment (PowerShell on Win
 
 ## Status
 
-The initial roadmap is complete: GPU/Ollama/llama.cpp scanning, benchmarking, `tune` for both runtimes (including `--apply` for Ollama), Windows WDDM telemetry and process attribution, JSON config, shell completion, a documented rules catalog and replayable regression fixtures.
+v0.2 is complete: GPU/Ollama/llama.cpp scanning, benchmarking with repeated-run statistics, `tune` for both runtimes (including `--apply` for Ollama), offline `fit` planning, Windows WDDM telemetry and process attribution, HTML reports with redaction, baseline comparison, JSON config, shell completion, a documented rules catalog and replayable regression fixtures. See [ROADMAP.md](ROADMAP.md) for v0.3 and v1.0 plans.
 
 ## Development
 

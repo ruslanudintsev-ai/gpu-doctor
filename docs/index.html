@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GPU Doctor — diagnose slow local LLM inference</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background: #0b1220; color: #e6eefc; line-height: 1.6; }
+    main { max-width: 900px; margin: 0 auto; padding: 48px 24px; }
+    h1 { font-size: 40px; margin: 0 0 8px; }
+    h2 { margin-top: 32px; font-size: 22px; }
+    p, li { color: #c6d3ec; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    pre { background: #111c31; border: 1px solid #22314f; border-radius: 10px; padding: 16px; overflow-x: auto; }
+    a { color: #7db4ff; }
+    .tag { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid #2b3e63; color: #93a4c3; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 24px; }
+    .card { background: #111c31; border: 1px solid #22314f; border-radius: 12px; padding: 14px 16px; }
+  </style>
+</head>
+<body>
+<main>
+  <span class="tag">open source · Python · zero dependencies</span>
+  <h1>GPU Doctor</h1>
+  <p>Diagnose slow local LLM inference and VRAM bottlenecks on Windows and Linux. Inspect NVIDIA GPUs, Ollama and llama.cpp, detect partial CPU offload, estimate KV-cache memory from GGUF metadata and get concrete settings for your VRAM.</p>
+
+  <h2>Quick start</h2>
+  <pre><code>git clone https://github.com/ruslanudintsev-ai/gpu-doctor.git
+cd gpu-doctor
+python -m pip install -e .
+
+gpu-doctor scan --benchmark
+gpu-doctor scan --html report.html --redact
+gpu-doctor tune --model llama3.2:3b --apply
+gpu-doctor fit path/to/model.gguf</code></pre>
+
+  <div class="cards">
+    <div class="card"><h3>scan</h3><p>GPU, CUDA, Ollama, llama.cpp, Windows WDDM telemetry, process attribution and verified findings.</p></div>
+    <div class="card"><h3>benchmark</h3><p>tok/s for Ollama and llama.cpp with warmup, repeated runs and median/min/max statistics.</p></div>
+    <div class="card"><h3>tune</h3><p>KV-cache estimates per context size, VRAM fit checks, recommendations and derived Ollama models.</p></div>
+    <div class="card"><h3>fit</h3><p>Offline GGUF planner: largest context size that fits effective free VRAM.</p></div>
+  </div>
+
+  <h2>Documentation</h2>
+  <ul>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/README.md">README</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/RULES.md">Diagnostic rules</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/docs/JSON_SCHEMA.md">JSON output schema</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/ROADMAP.md">Roadmap</a></li>
+    <li><a href="https://github.com/ruslanudintsev-ai/gpu-doctor/blob/main/CONTRIBUTING.md">Contributing</a></li>
+  </ul>
+</main>
+</body>
+</html>

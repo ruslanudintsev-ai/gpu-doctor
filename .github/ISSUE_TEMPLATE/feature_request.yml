@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a diagnostic rule, runtime or improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem or confusing local LLM symptom should GPU Doctor detect?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Commands, output or rule codes you would expect.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Hardware, runtime, versions, links to upstream issues.
