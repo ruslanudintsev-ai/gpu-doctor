@@ -10,6 +10,7 @@ from unittest import mock
 
 from gpu_doctor.cli import main
 from gpu_doctor.logs import FINDING_CODES
+from gpu_doctor.openai_compat import RUNTIME_FINDING_CODES
 from gpu_doctor.rules import RULES, RULES_BY_CODE, all_rules, rule_codes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +39,7 @@ class RulesCatalogTests(unittest.TestCase):
         self.assertEqual(len(RULES), len(RULES_BY_CODE))
 
     def test_catalog_matches_emitted_finding_codes(self) -> None:
-        emitted = finding_codes_from_source() | set(FINDING_CODES)
+        emitted = finding_codes_from_source() | set(FINDING_CODES) | set(RUNTIME_FINDING_CODES)
         self.assertEqual(emitted, set(rule_codes()))
 
     def test_docs_mention_every_rule(self) -> None:

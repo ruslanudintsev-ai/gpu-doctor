@@ -59,6 +59,11 @@ Severities are `ok`, `info`, `warn` and (reserved) `error`. Some rules report
 | `llama_cpp_ready` | ok | llama-cpp | llama.cpp server metadata was collected successfully. |
 | `llama_cpp_slots` | info | llama-cpp | llama.cpp server runs multiple parallel slots, multiplying KV-cache memory. |
 | `llama_cpp_model_larger_than_vram` | warn | llama-cpp | The llama.cpp model size exceeds estimated free VRAM and may spill layers to CPU. |
+| `lmstudio_ready` | ok | runtime | LM Studio local server was reached and its model metadata collected. |
+| `lmstudio_unreachable` | warn | runtime | An explicitly configured LM Studio server URL could not be reached. |
+| `vllm_ready` | ok | runtime | vLLM server was reached and its model metadata collected. |
+| `vllm_unreachable` | warn | runtime | An explicitly configured vLLM server URL could not be reached. |
+| `generic_process_vram` | info | runtime | A GPU process uses significant VRAM while no supported runtime API was detected. |
 
 ## Regression fixtures
 

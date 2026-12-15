@@ -25,6 +25,10 @@ from .logs import (
     scan_ollama_logs,
 )
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
+from .openai_compat import (
+    OpenAICompatInfo,
+    probe_openai_compat,
+)
 from .schema import SCHEMA_VERSION
 from .windows import (
     GpuEventInfo,
@@ -39,6 +43,8 @@ DEFAULT_CONTEXTS = (2048, 4096, 8192, 16384)
 GIB = 1024.0 ** 3
 AUTO_WDDM = object()
 AUTO_LLAMA = object()
+AUTO_LMSTUDIO = object()
+AUTO_VLLM = object()
 
 
 @dataclass
@@ -77,6 +83,8 @@ class ScanReport:
     wddm: Optional[WddmMemoryInfo] = None
     llama_cpp: Optional[LlamaCppInfo] = None
     gpu_events: Optional[GpuEventInfo] = None
+    lmstudio: Optional[OpenAICompatInfo] = None
+    vllm: Optional[OpenAICompatInfo] = None
 
     def to_dict(self, redact: bool = False) -> Dict[str, Any]:
         ollama_host = _redact_url(self.ollama_host) if redact else self.ollama_host
@@ -97,6 +105,12 @@ class ScanReport:
             llama_cpp["host"] = _redact_url(llama_cpp.get("host", ""))
             llama_cpp["model_path"] = "<redacted>"
             llama_cpp["model"] = self.llama_cpp.model_alias or "<redacted>" if self.llama_cpp else "<redacted>"
+        lmstudio = self.lmstudio.to_dict() if self.lmstudio is not None else None
+        if lmstudio is not None and redact:
+            lmstudio["host"] = _redact_url(lmstudio.get("host", ""))
+        vllm = self.vllm.to_dict() if self.vllm is not None else None
+        if vllm is not None and redact:
+            vllm["host"] = _redact_url(vllm.get("host", ""))
         return {
             "schema_version": SCHEMA_VERSION,
             "gpu": {
@@ -145,6 +159,8 @@ class ScanReport:
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
             "wddm": _wddm_to_dict(self.wddm, redact=redact),
             "llama_cpp": llama_cpp,
+            "lmstudio": lmstudio,
+            "vllm": vllm,
             "gpu_events": self.gpu_events.to_dict() if self.gpu_events is not None else None,
             "findings": [finding.to_dict() for finding in self.findings],
         }
@@ -647,9 +663,38 @@ def _add_llama_cpp_findings(
         )
 
 
+def _add_openai_runtime_findings(
+    kind: str,
+    runtime_info: Optional[OpenAICompatInfo],
+    findings: List[Finding],
+) -> None:
+    if runtime_info is None:
+        return
+    label = "LM Studio" if kind == "lmstudio" else "vLLM"
+    model_name = runtime_info.display_model()
+    details: List[str] = []
+    selected = runtime_info.selected_model_details()
+    if selected is not None:
+        if selected.loaded_context_length is not None:
+            details.append(f"loaded_ctx={selected.loaded_context_length}")
+        if selected.max_context_length is not None:
+            details.append(f"max_ctx={selected.max_context_length}")
+        if selected.state:
+            details.append(f"state={selected.state}")
+    suffix = f" ({', '.join(details)})" if details else ""
+    if model_name:
+        message = f"{label} server at {runtime_info.host} is serving {model_name}{suffix}."
+        severity = "ok"
+    else:
+        message = f"{label} server at {runtime_info.host} is reachable but has no models loaded."
+        severity = "info"
+    findings.append(Finding(severity, f"{kind}_ready", message))
+
+
 def _add_process_attribution_findings(
     wddm: Optional[WddmMemoryInfo],
     findings: List[Finding],
+    runtime_detected: bool = True,
 ) -> None:
     if wddm is None:
         return
@@ -693,6 +738,30 @@ def _add_process_attribution_findings(
                 ],
             )
         )
+    if not runtime_detected:
+        generic = [
+            proc
+            for proc in primary_processes
+            if not is_ollama_related_process(proc) and proc.dedicated_usage_gib >= 0.25
+        ]
+        if generic:
+            top = max(generic, key=lambda proc: proc.dedicated_usage_bytes)
+            label = top.process_name or "unknown"
+            findings.append(
+                Finding(
+                    "info",
+                    "generic_process_vram",
+                    (
+                        f"{label} (pid {top.pid}) uses {top.dedicated_usage_gib:.2f} GiB "
+                        "dedicated VRAM, but no supported runtime API was detected; "
+                        "WDDM reports process usage only."
+                    ),
+                    [
+                        "If this is an LLM runtime, start its API server so GPU Doctor can inspect models and context.",
+                        "Use the process list above and rerun scan after freeing GPU memory.",
+                    ],
+                )
+            )
 
 
 def _add_gpu_events_findings(
@@ -733,6 +802,10 @@ def scan(
     scan_logs: bool = False,
     ollama_log_path: Optional[str] = None,
     check_gpu_events: bool = False,
+    lmstudio_host: Optional[str] = None,
+    lmstudio: Any = AUTO_LMSTUDIO,
+    vllm_host: Optional[str] = None,
+    vllm: Any = AUTO_VLLM,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
@@ -780,6 +853,35 @@ def scan(
                 "llama_cpp_unreachable",
                 f"llama.cpp server is not reachable at {llama_host}.",
                 ["Start llama-server or pass the correct `--llama-host` URL."],
+            )
+        )
+
+    lmstudio_info: Optional[OpenAICompatInfo] = None
+    if lmstudio is not AUTO_LMSTUDIO:
+        lmstudio_info = lmstudio
+    else:
+        lmstudio_info = probe_openai_compat("lmstudio", lmstudio_host)
+    if lmstudio_host is not None and lmstudio_info is None:
+        findings.append(
+            Finding(
+                "warn",
+                "lmstudio_unreachable",
+                f"LM Studio server is not reachable at {lmstudio_host}.",
+                ["Start the LM Studio local server or pass the correct `--lmstudio-host` URL."],
+            )
+        )
+    vllm_info: Optional[OpenAICompatInfo] = None
+    if vllm is not AUTO_VLLM:
+        vllm_info = vllm
+    else:
+        vllm_info = probe_openai_compat("vllm", vllm_host)
+    if vllm_host is not None and vllm_info is None:
+        findings.append(
+            Finding(
+                "warn",
+                "vllm_unreachable",
+                f"vLLM server is not reachable at {vllm_host}.",
+                ["Start vLLM or pass the correct `--vllm-host` URL."],
             )
         )
 
@@ -853,11 +955,19 @@ def scan(
     if check_gpu_events:
         gpu_events = query_gpu_reset_events()
 
+    runtime_detected = (
+        ollama_error is None
+        or llama_info is not None
+        or lmstudio_info is not None
+        or vllm_info is not None
+    )
     _add_environment_findings(env_overrides, findings)
     _add_log_findings(scan_logs or bool(ollama_log_path), ollama_log_path, findings)
     _add_wddm_findings(gpus, wddm, findings)
-    _add_process_attribution_findings(wddm, findings)
+    _add_process_attribution_findings(wddm, findings, runtime_detected)
     _add_llama_cpp_findings(llama_info, findings, free_bytes)
+    _add_openai_runtime_findings("lmstudio", lmstudio_info, findings)
+    _add_openai_runtime_findings("vllm", vllm_info, findings)
     _add_gpu_events_findings(gpu_events, findings)
 
     return ScanReport(
@@ -879,4 +989,6 @@ def scan(
         wddm=wddm,
         llama_cpp=llama_info,
         gpu_events=gpu_events,
+        lmstudio=lmstudio_info,
+        vllm=vllm_info,
     )

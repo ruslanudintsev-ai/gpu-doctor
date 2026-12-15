@@ -97,6 +97,24 @@ def format_report(report: ScanReport, redact: bool = False) -> str:
         if details:
             lines.append("  " + ", ".join(details))
 
+    for label, runtime in (("LM Studio", report.lmstudio), ("vLLM", report.vllm)):
+        if runtime is None:
+            continue
+        host_display = "<redacted>" if redact else runtime.host
+        model_name = runtime.display_model() or "no models"
+        lines.append(f"{label}: {host_display} ({model_name})")
+        selected = runtime.selected_model_details()
+        if selected is not None:
+            details = []
+            if selected.loaded_context_length is not None:
+                details.append(f"loaded_ctx={selected.loaded_context_length}")
+            if selected.max_context_length is not None:
+                details.append(f"max_ctx={selected.max_context_length}")
+            if selected.state:
+                details.append(f"state={selected.state}")
+            if details:
+                lines.append("  " + ", ".join(details))
+
     lines.append("Running models:")
     if report.running:
         for model in report.running:
