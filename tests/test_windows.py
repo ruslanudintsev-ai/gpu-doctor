@@ -10,7 +10,9 @@ from gpu_doctor.windows import (
     WddmMemoryInfo,
     effective_free_vram_bytes,
     is_ollama_related_process,
+    parse_gpu_events,
     parse_wddm_memory,
+    query_gpu_reset_events,
     query_wddm_memory,
 )
 
@@ -108,6 +110,28 @@ class ParseWddmTests(unittest.TestCase):
         self.assertEqual(proc.dedicated_usage_bytes, 10)
         self.assertEqual(proc.shared_usage_bytes, 20)
 
+    def test_parse_command_line(self) -> None:
+        payload = {
+            "adapters": [
+                {"Name": "luid_0x1_0x2_phys_0", "DedicatedUsage": 100, "SharedUsage": 0}
+            ],
+            "processes": [
+                {
+                    "Name": "pid_10_luid_0x1_0x2_phys_0",
+                    "Pid": 10,
+                    "ProcessName": "ollama",
+                    "CommandLine": "ollama runner --model secret.gguf",
+                    "DedicatedUsage": 50,
+                    "SharedUsage": 0,
+                }
+            ],
+        }
+        info = parse_wddm_memory(payload)
+        assert info is not None
+        self.assertEqual(
+            info.primary_processes[0].command_line, "ollama runner --model secret.gguf"
+        )
+
     def test_invalid_payloads(self) -> None:
         self.assertIsNone(parse_wddm_memory(None))
         self.assertIsNone(parse_wddm_memory({}))
@@ -171,6 +195,63 @@ class ProcessClassificationTests(unittest.TestCase):
             self.assertTrue(is_ollama_related_process(proc(name)), name)
         for name in ("chrome", "dwm", "python", ""):
             self.assertFalse(is_ollama_related_process(proc(name)), name)
+
+
+class GpuEventsTests(unittest.TestCase):
+    def test_parse_gpu_events(self) -> None:
+        payload = [
+            {
+                "TimeCreated": "2026-12-01T10:00:00Z",
+                "Id": 4101,
+                "ProviderName": "Display",
+                "LevelDisplayName": "Warning",
+            }
+        ]
+        info = parse_gpu_events(payload, days=7)
+        self.assertEqual(info.days, 7)
+        self.assertEqual(len(info.events), 1)
+        self.assertEqual(info.events[0].event_id, 4101)
+        self.assertEqual(info.to_dict()["events"][0]["provider"], "Display")
+        self.assertEqual(parse_gpu_events(None).events, [])
+        single = parse_gpu_events({"TimeCreated": "t", "Id": 4101}, days=3)
+        self.assertEqual(len(single.events), 1)
+
+    def test_query_gpu_reset_events(self) -> None:
+        payload = [
+            {
+                "TimeCreated": "2026-12-01T10:00:00Z",
+                "Id": 4101,
+                "ProviderName": "Display",
+                "LevelDisplayName": "Warning",
+            }
+        ]
+
+        def runner(args, **kwargs):
+            self.assertEqual(args[0], "powershell")
+            return completed(json.dumps(payload))
+
+        info = query_gpu_reset_events(runner=runner, platform="win32")
+        assert info is not None
+        self.assertEqual(len(info.events), 1)
+        self.assertIsNone(query_gpu_reset_events(runner=runner, platform="linux"))
+
+    def test_query_gpu_reset_events_failures(self) -> None:
+        def bad_runner(args, **kwargs):
+            return completed("not json")
+
+        self.assertIsNone(query_gpu_reset_events(runner=bad_runner, platform="win32"))
+
+        def missing_runner(args, **kwargs):
+            raise FileNotFoundError("powershell")
+
+        self.assertIsNone(query_gpu_reset_events(runner=missing_runner, platform="win32"))
+
+        def empty_runner(args, **kwargs):
+            return completed("")
+
+        info = query_gpu_reset_events(runner=empty_runner, platform="win32")
+        assert info is not None
+        self.assertEqual(info.events, [])
 
 
 class EffectiveFreeTests(unittest.TestCase):

@@ -62,6 +62,16 @@ def format_report(report: ScanReport, redact: bool = False) -> str:
                     f"{proc.dedicated_usage_gib:.2f} GiB dedicated, "
                     f"{proc.shared_usage_gib:.2f} GiB shared"
                 )
+                if proc.command_line:
+                    cmd = "<redacted>" if redact else proc.command_line[:140]
+                    lines.append(f"      cmd: {cmd}")
+
+    if report.gpu_events is not None and report.gpu_events.events:
+        lines.append(f"GPU driver events (last {report.gpu_events.days} days):")
+        for event in report.gpu_events.events[:5]:
+            lines.append(
+                f"  {event.timestamp} event {event.event_id} ({event.provider}) {event.level}".rstrip()
+            )
 
     if report.ollama_version:
         host_display = "<redacted>" if redact else report.ollama_host

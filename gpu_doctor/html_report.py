@@ -196,11 +196,12 @@ def render_html_report(report: ScanReport, redact: bool = False) -> str:
         if wddm_processes:
             parts.append(
                 _table(
-                    ["PID", "Process", "Dedicated", "Shared"],
+                    ["PID", "Process", "Command", "Dedicated", "Shared"],
                     [
                         [
                             process.get("pid"),
                             process.get("process_name"),
+                            (process.get("command_line") or "")[:120],
                             f"{process.get('dedicated_usage_gib', 0):.2f} GiB",
                             f"{process.get('shared_usage_gib', 0):.2f} GiB",
                         ]
@@ -208,6 +209,26 @@ def render_html_report(report: ScanReport, redact: bool = False) -> str:
                     ],
                 )
             )
+
+    gpu_events = data.get("gpu_events")
+    if gpu_events and gpu_events.get("events"):
+        parts.append(
+            f"<h2>GPU driver events (last {_esc(gpu_events.get('days'))} days)</h2>"
+        )
+        parts.append(
+            _table(
+                ["Time", "Event", "Provider", "Level"],
+                [
+                    [
+                        event.get("timestamp"),
+                        event.get("event_id"),
+                        event.get("provider"),
+                        event.get("level"),
+                    ]
+                    for event in gpu_events.get("events", [])
+                ],
+            )
+        )
 
     parts.append("<h2>Ollama</h2>")
     parts.append(

@@ -27,9 +27,11 @@ from .logs import (
 from .ollama import OllamaClient, OllamaError, OllamaModel, RunningModel
 from .schema import SCHEMA_VERSION
 from .windows import (
+    GpuEventInfo,
     WddmMemoryInfo,
     effective_free_vram_bytes,
     is_ollama_related_process,
+    query_gpu_reset_events,
     query_wddm_memory,
 )
 
@@ -74,6 +76,7 @@ class ScanReport:
     benchmark: Optional[BenchmarkResult] = None
     wddm: Optional[WddmMemoryInfo] = None
     llama_cpp: Optional[LlamaCppInfo] = None
+    gpu_events: Optional[GpuEventInfo] = None
 
     def to_dict(self, redact: bool = False) -> Dict[str, Any]:
         ollama_host = _redact_url(self.ollama_host) if redact else self.ollama_host
@@ -142,6 +145,7 @@ class ScanReport:
             "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
             "wddm": _wddm_to_dict(self.wddm, redact=redact),
             "llama_cpp": llama_cpp,
+            "gpu_events": self.gpu_events.to_dict() if self.gpu_events is not None else None,
             "findings": [finding.to_dict() for finding in self.findings],
         }
 
@@ -174,6 +178,9 @@ def _wddm_to_dict(
             {
                 "pid": proc.pid,
                 "process_name": "<redacted>" if redact else proc.process_name,
+                "command_line": (
+                    "<redacted>" if redact else (proc.command_line[:500] if proc.command_line else "")
+                ),
                 "dedicated_usage_gib": round(proc.dedicated_usage_gib, 3),
                 "shared_usage_gib": round(proc.shared_usage_gib, 3),
             }
@@ -688,6 +695,29 @@ def _add_process_attribution_findings(
         )
 
 
+def _add_gpu_events_findings(
+    gpu_events: Optional[GpuEventInfo], findings: List[Finding]
+) -> None:
+    if gpu_events is None or not gpu_events.events:
+        return
+    latest = gpu_events.events[0]
+    findings.append(
+        Finding(
+            "warn",
+            "gpu_driver_reset_events",
+            (
+                f"Windows recorded {len(gpu_events.events)} GPU driver timeout/reset event(s) "
+                f"in the last {gpu_events.days} days (latest: {latest.timestamp}, "
+                f"event {latest.event_id}, {latest.provider})."
+            ),
+            [
+                "Update or clean-install the NVIDIA driver.",
+                "Check GPU temperatures, power supply and remove unstable overclock/undervolt settings.",
+            ],
+        )
+    )
+
+
 def scan(
     client: OllamaClient,
     nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
@@ -702,6 +732,7 @@ def scan(
     llama_cpp: Any = AUTO_LLAMA,
     scan_logs: bool = False,
     ollama_log_path: Optional[str] = None,
+    check_gpu_events: bool = False,
 ) -> ScanReport:
     """Collect GPU and Ollama state and build a diagnostic report."""
     context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
@@ -818,11 +849,16 @@ def scan(
                 diagnose_speed(benchmark_result.tokens_per_second, fully_on_gpu=loaded_fully)
             )
 
+    gpu_events: Optional[GpuEventInfo] = None
+    if check_gpu_events:
+        gpu_events = query_gpu_reset_events()
+
     _add_environment_findings(env_overrides, findings)
     _add_log_findings(scan_logs or bool(ollama_log_path), ollama_log_path, findings)
     _add_wddm_findings(gpus, wddm, findings)
     _add_process_attribution_findings(wddm, findings)
     _add_llama_cpp_findings(llama_info, findings, free_bytes)
+    _add_gpu_events_findings(gpu_events, findings)
 
     return ScanReport(
         gpus=gpus,
@@ -842,4 +878,5 @@ def scan(
         benchmark=benchmark_result,
         wddm=wddm,
         llama_cpp=llama_info,
+        gpu_events=gpu_events,
     )
