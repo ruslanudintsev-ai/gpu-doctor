@@ -188,6 +188,14 @@ def format_tune(result: TuneResult) -> str:
     else:
         lines.append("Recommended: none")
 
+    if result.applied_model:
+        lines.append(f"Applied model: {result.applied_model}")
+        if result.recommended is not None:
+            lines.append(
+                f"  Run it with `ollama run {result.applied_model}`; "
+                f"remove with `ollama rm {result.applied_model}`."
+            )
+
     if result.notes:
         lines.append("Notes:")
         for note in result.notes:

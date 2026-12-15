@@ -57,6 +57,7 @@ class TuneResult:
     candidates: List[TuneCandidate] = field(default_factory=list)
     recommended: Optional[int] = None
     notes: List[str] = field(default_factory=list)
+    applied_model: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -70,6 +71,7 @@ class TuneResult:
             "candidates": [candidate.to_dict() for candidate in self.candidates],
             "recommended": self.recommended,
             "notes": list(self.notes),
+            "applied_model": self.applied_model,
         }
 
 
@@ -209,3 +211,28 @@ def tune(
         recommended=recommended,
         notes=notes,
     )
+
+
+def derived_model_name(base_model: str, num_ctx: int) -> str:
+    """Name for a derived Ollama model created from a tune recommendation."""
+    return f"{base_model}-ctx{int(num_ctx)}"
+
+
+def apply_tune(
+    client: OllamaClient,
+    result: TuneResult,
+    name: Optional[str] = None,
+) -> str:
+    """Create a derived Ollama model using the recommended num_ctx."""
+    if not result.model:
+        raise OllamaError("No model selected for tuning.")
+    if result.recommended is None:
+        raise OllamaError("No recommended context to apply.")
+    target = name or derived_model_name(result.model, result.recommended)
+    client.create_model(
+        target,
+        from_model=result.model,
+        parameters={"num_ctx": int(result.recommended)},
+    )
+    result.applied_model = target
+    return target

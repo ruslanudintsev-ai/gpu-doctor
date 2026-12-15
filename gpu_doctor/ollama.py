@@ -151,6 +151,23 @@ class OllamaClient:
     def show(self, model: str) -> Dict[str, Any]:
         return self._request("/api/show", {"model": model})
 
+    def create_model(
+        self,
+        model: str,
+        from_model: str,
+        parameters: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Create a derived model (for example with a different num_ctx)."""
+        payload: Dict[str, Any] = {
+            "model": model,
+            "from": from_model,
+            "stream": False,
+        }
+        if parameters:
+            payload["parameters"] = dict(parameters)
+        response = self._request("/api/create", payload)
+        return str(response.get("status") or "success")
+
     def generate(
         self,
         model: str,
