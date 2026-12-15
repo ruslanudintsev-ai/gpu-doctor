@@ -66,6 +66,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = json.loads(out.getvalue())
         self.assertFalse(payload["gpu"]["detected"])
+        self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["environment"], {"OLLAMA_KV_CACHE_TYPE": "q8_0"})
         self.assertEqual(payload["benchmark"]["tokens_per_second"], 21.3)
 

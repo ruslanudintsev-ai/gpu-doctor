@@ -15,6 +15,7 @@ from .gpu import NvidiaSmiError, query_gpus
 from .kv import estimate_kv_cache
 from .llama_cpp import LlamaCppClient, LlamaCppError, LlamaCppInfo
 from .ollama import OllamaClient, OllamaError
+from .schema import SCHEMA_VERSION
 from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
 
 GIB = 1024.0 ** 3
@@ -66,6 +67,7 @@ class TuneResult:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "schema_version": SCHEMA_VERSION,
             "model": self.model,
             "free_vram_gib": (
                 round(self.free_vram_gib, 2) if self.free_vram_gib is not None else None
@@ -284,6 +286,7 @@ class LlamaCppTuneResult:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "schema_version": SCHEMA_VERSION,
             "host": self.host,
             "model": self.model,
             "n_ctx_current": self.n_ctx_current,

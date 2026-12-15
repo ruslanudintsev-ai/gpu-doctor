@@ -13,6 +13,7 @@ from .diagnose import AUTO_WDDM, DEFAULT_CONTEXTS
 from .gguf import GgufError, read_gguf_metadata
 from .gpu import NvidiaSmiError, query_gpus
 from .kv import estimate_kv_cache
+from .schema import SCHEMA_VERSION
 from .windows import effective_free_vram_bytes, query_wddm_memory
 
 GIB = 1024.0 ** 3
@@ -111,6 +112,7 @@ class FitCollection:
 
     def to_dict(self) -> Dict[str, Any]:
         return {
+            "schema_version": SCHEMA_VERSION,
             "free_vram_gib": (
                 round(self.free_vram_gib, 2) if self.free_vram_gib is not None else None
             ),

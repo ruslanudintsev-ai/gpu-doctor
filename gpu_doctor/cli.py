@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import __version__
-from .benchmark import run_benchmark, run_llama_cpp_benchmark
+from .benchmark import (
+    run_benchmark,
+    run_llama_cpp_benchmark,
+    summarize_benchmarks,
+)
+from .compare import compare_reports
 from .completion import SHELLS, build_completion, detect_shell
 from .config import ConfigError, load_config
 from .diagnose import DEFAULT_CONTEXTS, diagnose_speed, scan
@@ -19,6 +24,7 @@ from .llama_cpp import DEFAULT_LLAMA_HOST, LlamaCppClient, LlamaCppError
 from .ollama import DEFAULT_HOST, OllamaClient, OllamaError
 from .report import (
     format_benchmark,
+    format_comparison,
     format_fit_collection,
     format_llama_cpp_tune,
     format_report,
@@ -26,6 +32,7 @@ from .report import (
     format_tune,
 )
 from .rules import all_rules
+from .schema import SCHEMA_VERSION
 from .tune import apply_tune, tune, tune_llama_cpp
 
 
@@ -188,6 +195,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Hide hosts, model paths, env values and process names in scan output",
     )
+    scan_parser.add_argument(
+        "--save",
+        default=None,
+        metavar="PATH",
+        help="Save the JSON report to PATH",
+    )
+    scan_parser.add_argument(
+        "--compare",
+        default=None,
+        metavar="PATH",
+        help="Compare the current scan with a saved JSON report",
+    )
     scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
 
     bench_parser = subparsers.add_parser(
@@ -220,6 +239,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_parser.add_argument(
         "--timeout", type=float, default=None, help="Request timeout (default: config or 120s)"
+    )
+    bench_parser.add_argument(
+        "--runs",
+        type=int,
+        default=1,
+        help="Number of measured runs per context (default: 1)",
+    )
+    bench_parser.add_argument(
+        "--warmup",
+        action="store_true",
+        help="Run one unmeasured warmup generation before measured runs",
     )
     bench_parser.add_argument("--json", action="store_true", help="Print JSON results")
 
@@ -358,6 +388,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 benchmark_tokens=tokens,
                 llama_host=llama_host,
             )
+            data = report.to_dict(redact=args.redact)
             if args.html:
                 try:
                     Path(args.html).write_text(
@@ -366,16 +397,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 except OSError as exc:
                     print(f"Error: cannot write HTML report: {exc}", file=sys.stderr)
                     return 1
-            if args.json:
-                print(
-                    json.dumps(
-                        report.to_dict(redact=args.redact), ensure_ascii=False, indent=2
+            if args.save:
+                try:
+                    Path(args.save).write_text(
+                        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
                     )
-                )
+                except OSError as exc:
+                    print(f"Error: cannot save JSON report: {exc}", file=sys.stderr)
+                    return 1
+            comparison = None
+            if args.compare:
+                try:
+                    baseline = json.loads(Path(args.compare).read_text(encoding="utf-8"))
+                    comparison = compare_reports(report.to_dict(redact=args.redact), baseline)
+                except (OSError, ValueError) as exc:
+                    print(f"Error: cannot compare with baseline: {exc}", file=sys.stderr)
+                    return 2
+                data["comparison"] = comparison
+            if args.json:
+                print(json.dumps(data, ensure_ascii=False, indent=2))
             else:
                 print(format_report(report, redact=args.redact))
+                if comparison is not None:
+                    print()
+                    print(format_comparison(comparison))
                 if args.html:
                     print(f"HTML report written to {args.html}")
+                if args.save:
+                    print(f"JSON report saved to {args.save}")
             return 0
 
         if args.command == "benchmark":
@@ -383,6 +432,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             tokens = _resolve_tokens(args.tokens, config, 64)
             if tokens <= 0:
                 print("Error: --tokens must be positive.", file=sys.stderr)
+                return 2
+            if args.runs <= 0:
+                print("Error: --runs must be positive.", file=sys.stderr)
                 return 2
             timeout = _resolve_timeout(args.timeout, config, 120.0)
             if backend == "llama-cpp":
@@ -395,15 +447,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 host = _resolve_host(args.host, config, backend)
                 llama_client = LlamaCppClient(host, timeout=timeout)
                 llama_info = llama_client.info()
-                llama_result = run_llama_cpp_benchmark(
-                    llama_client,
-                    model=llama_info.display_name,
-                    tokens=tokens,
-                    num_ctx=llama_info.n_ctx,
+                if args.warmup:
+                    run_llama_cpp_benchmark(
+                        llama_client,
+                        model=llama_info.display_name,
+                        tokens=tokens,
+                        num_ctx=llama_info.n_ctx,
+                    )
+                samples = [
+                    run_llama_cpp_benchmark(
+                        llama_client,
+                        model=llama_info.display_name,
+                        tokens=tokens,
+                        num_ctx=llama_info.n_ctx,
+                    )
+                    for _ in range(args.runs)
+                ]
+                llama_result = summarize_benchmarks(
+                    samples, model=llama_info.display_name, num_ctx=llama_info.n_ctx
                 )
                 if args.json:
                     print(
-                        json.dumps(llama_result.to_dict(), ensure_ascii=False, indent=2)
+                        json.dumps(
+                            {
+                                "schema_version": SCHEMA_VERSION,
+                                "results": [llama_result.to_dict()],
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        )
                     )
                 else:
                     print(format_benchmark(llama_result))
@@ -428,14 +500,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 return 1
             results = []
             for context in contexts:
-                result = run_benchmark(client, model=model, tokens=tokens, num_ctx=context)
+                if args.warmup:
+                    run_benchmark(client, model=model, tokens=tokens, num_ctx=context)
+                runs = [
+                    run_benchmark(client, model=model, tokens=tokens, num_ctx=context)
+                    for _ in range(args.runs)
+                ]
+                result = summarize_benchmarks(runs, model=model, num_ctx=context)
                 results.append(result)
                 if not args.json:
                     print(format_benchmark(result))
                     assessment = diagnose_speed(result.tokens_per_second, fully_on_gpu=True)
                     print(f"  [{assessment.severity.upper()}] {assessment.message}")
             if args.json:
-                print(json.dumps([r.to_dict() for r in results], ensure_ascii=False, indent=2))
+                print(
+                    json.dumps(
+                        {
+                            "schema_version": SCHEMA_VERSION,
+                            "results": [result.to_dict() for result in results],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
             return 0
 
         if args.command == "tune":
@@ -494,7 +581,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.json:
                 print(
                     json.dumps(
-                        {"rules": [rule.to_dict() for rule in rules]},
+                        {
+                            "schema_version": SCHEMA_VERSION,
+                            "rules": [rule.to_dict() for rule in rules],
+                        },
                         ensure_ascii=False,
                         indent=2,
                     )

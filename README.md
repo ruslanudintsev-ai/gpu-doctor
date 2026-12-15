@@ -27,9 +27,12 @@ gpu-doctor scan
 gpu-doctor scan --benchmark
 gpu-doctor scan --html report.html
 gpu-doctor scan --html report.html --redact
+gpu-doctor scan --save baseline.json
+gpu-doctor scan --compare baseline.json
 gpu-doctor scan --json
 gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
+gpu-doctor benchmark --runs 3 --warmup --tokens 64
 gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
 gpu-doctor tune --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor tune --model llama3.2:3b --apply
@@ -44,7 +47,9 @@ gpu-doctor rules --json
 gpu-doctor completion --shell bash
 ```
 
-`scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement. Use `--html report.html` for a self-contained shareable report (attach it to GitHub issues) and `--redact` to hide hosts, model paths, environment values and process names.
+`scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement. Use `--html report.html` for a self-contained shareable report (attach it to GitHub issues) and `--redact` to hide hosts, model paths, environment values and process names. `--save report.json` stores a JSON scan report; `--compare baseline.json` reports added/resolved finding codes, VRAM deltas and benchmark speed changes.
+
+`benchmark` supports `--runs N` and `--warmup` to report median/min/max tokens/s across repeated runs instead of a single noisy sample. JSON output from all commands includes a `schema_version` field; benchmark JSON wraps results in `{"schema_version": 1, "results": [...]}`.
 
 llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server, adds benchmark-driven guidance (healthy current flags vs slow despite fitting) and prints a suggested `llama-server` restart command.
 

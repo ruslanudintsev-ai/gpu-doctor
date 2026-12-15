@@ -206,6 +206,7 @@ class FitCliTests(unittest.TestCase):
                 code = main(["fit", "model.gguf", "--json"])
         self.assertEqual(code, 0)
         payload = json.loads(out.getvalue())
+        self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["models"][0]["model_name"], "model.gguf")
         self.assertEqual(collect_mock.call_args.kwargs["path"], "model.gguf")
         self.assertIsNone(collect_mock.call_args.kwargs["size_bytes"])

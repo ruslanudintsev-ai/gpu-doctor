@@ -75,6 +75,7 @@ class RulesCliTests(unittest.TestCase):
             code = main(["rules", "--json"])
         self.assertEqual(code, 0)
         payload = json.loads(out.getvalue())
+        self.assertEqual(payload["schema_version"], 1)
         codes = [rule["code"] for rule in payload["rules"]]
         self.assertEqual(set(codes), set(rule_codes()))
         self.assertIn("severity", payload["rules"][0])
