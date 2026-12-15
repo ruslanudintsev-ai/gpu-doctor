@@ -3,15 +3,26 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import struct
 import subprocess
+import tempfile
 import unittest
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
 from gpu_doctor.cli import main
+from gpu_doctor.llama_cpp import LlamaCppError, LlamaCppInfo
 from gpu_doctor.ollama import OllamaError, OllamaModel, RunningModel
-from gpu_doctor.report import format_tune
-from gpu_doctor.tune import TuneResult, apply_tune, derived_model_name, tune
+from gpu_doctor.report import format_llama_cpp_tune, format_tune
+from gpu_doctor.tune import (
+    LlamaCppTuneResult,
+    TuneResult,
+    apply_tune,
+    derived_model_name,
+    tune,
+    tune_llama_cpp,
+)
 
 GIB = 1024 ** 3
 GPU_CSV = "NVIDIA GeForce RTX 3060 Laptop GPU, 6144 MiB, 1024 MiB, 5120 MiB, 621.47\n"
@@ -120,6 +131,61 @@ def model_client(
         speeds=speeds,
         fail_ctx=fail_ctx,
     )
+
+
+def _enc_gguf_string(value: str) -> bytes:
+    raw = value.encode("utf-8")
+    return struct.pack("<Q", len(raw)) + raw
+
+
+def write_llama_gguf(path: str) -> None:
+    entries = [
+        ("general.architecture", 8, _enc_gguf_string("llama")),
+        ("llama.block_count", 4, struct.pack("<I", 32)),
+        ("llama.embedding_length", 4, struct.pack("<I", 4096)),
+        ("llama.attention.head_count", 4, struct.pack("<I", 32)),
+        ("llama.attention.head_count_kv", 4, struct.pack("<I", 8)),
+    ]
+    data = (
+        b"GGUF"
+        + struct.pack("<I", 3)
+        + struct.pack("<Q", 0)
+        + struct.pack("<Q", len(entries))
+    )
+    for key, value_type, raw in entries:
+        data += _enc_gguf_string(key) + struct.pack("<I", value_type) + raw
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+class FakeLlamaTuneClient:
+    def __init__(
+        self,
+        info: LlamaCppInfo,
+        completion_response: Optional[Dict[str, Any]] = None,
+        completion_error: Optional[str] = None,
+    ) -> None:
+        self._info = info
+        self._completion_response = completion_response or {
+            "timings": {
+                "predicted_n": 16,
+                "predicted_ms": 500.0,
+                "predicted_per_second": 32.0,
+            }
+        }
+        self._completion_error = completion_error
+        self.completion_calls: List[int] = []
+
+    def info(self) -> LlamaCppInfo:
+        return self._info
+
+    def completion(
+        self, prompt: str, n_predict: int = 32, temperature: float = 0.0
+    ) -> Dict[str, Any]:
+        self.completion_calls.append(n_predict)
+        if self._completion_error:
+            raise LlamaCppError(self._completion_error)
+        return dict(self._completion_response)
 
 
 class NoWddmMixin:
@@ -245,6 +311,95 @@ class TuneApplyTests(unittest.TestCase):
         self.assertEqual(client.create_calls, [])
 
 
+class LlamaCppTuneTests(NoWddmMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        self.gguf_path = os.path.join(tempdir.name, "model.gguf")
+        write_llama_gguf(self.gguf_path)
+
+    def make_info(
+        self,
+        model_path: Optional[str] = None,
+        model_size_bytes: Optional[int] = 4 * GIB,
+    ) -> LlamaCppInfo:
+        return LlamaCppInfo(
+            host="http://127.0.0.1:8080",
+            model_alias="qwen2.5",
+            model_path=self.gguf_path if model_path is None else model_path,
+            n_ctx=8192,
+            total_slots=2,
+            model_size_bytes=model_size_bytes,
+        )
+
+    def test_recommends_ctx_size_and_parallel(self) -> None:
+        client = FakeLlamaTuneClient(self.make_info())
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048, 4096, 8192, 16384],
+            tokens=16,
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertEqual(result.model, "qwen2.5")
+        self.assertEqual(result.recommended_ctx_size, 4096)
+        self.assertEqual(result.recommended_parallel, 1)
+        fits = {candidate.ctx_size: candidate.fits_vram for candidate in result.candidates}
+        self.assertEqual(fits, {2048: True, 4096: True, 8192: False, 16384: False})
+        self.assertFalse(result.current_fits_vram)
+        self.assertIsNotNone(result.benchmark)
+        assert result.benchmark is not None
+        self.assertAlmostEqual(result.benchmark.tokens_per_second or 0, 32.0)
+        self.assertTrue(any("parallel slots" in note for note in result.notes))
+        self.assertTrue(any("Current n_ctx=8192" in note for note in result.notes))
+        data = result.to_dict()
+        self.assertEqual(data["recommended_ctx_size"], 4096)
+        self.assertEqual(data["benchmark"]["generated_tokens"], 16)
+
+        text = format_llama_cpp_tune(result)
+        self.assertIn("llama.cpp Tune", text)
+        self.assertIn("Recommended: --ctx-size 4096 --parallel 1", text)
+        self.assertIn("Current settings may exceed the estimated free VRAM.", text)
+
+    def test_missing_gguf_skips_kv_estimates(self) -> None:
+        client = FakeLlamaTuneClient(self.make_info(model_path="missing-model.gguf"))
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048, 4096],
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertEqual(result.candidates, [])
+        self.assertIsNone(result.recommended_ctx_size)
+        self.assertEqual(result.recommended_parallel, 1)
+        self.assertTrue(any("GGUF metadata unavailable" in note for note in result.notes))
+        self.assertIsNotNone(result.benchmark)
+
+    def test_weights_fall_back_to_file_size(self) -> None:
+        client = FakeLlamaTuneClient(self.make_info(model_size_bytes=None))
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048],
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertIsNotNone(result.weights_gib)
+        assert result.weights_gib is not None
+        self.assertGreater(result.weights_gib, 0)
+
+    def test_benchmark_failure_is_recorded(self) -> None:
+        client = FakeLlamaTuneClient(self.make_info(), completion_error="generation failed")
+        result = tune_llama_cpp(
+            client,
+            contexts=[2048],
+            nvidia_smi_runner=fake_nvidia_smi(),
+            wddm_memory=None,
+        )
+        self.assertIsNone(result.benchmark)
+        self.assertTrue(any("Benchmark failed" in note for note in result.notes))
+
+
 class TuneCliTests(NoWddmMixin, unittest.TestCase):
     def sample_result(self) -> TuneResult:
         return TuneResult(
@@ -326,6 +481,35 @@ class TuneCliTests(NoWddmMixin, unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(apply_mock.call_count, 0)
         self.assertIn("no recommended context", err.getvalue())
+
+    def test_tune_llama_cpp_backend(self) -> None:
+        result = LlamaCppTuneResult(
+            host="http://127.0.0.1:8080",
+            model="qwen2.5",
+            n_ctx_current=8192,
+            total_slots=2,
+            free_vram_gib=5.0,
+            weights_gib=4.0,
+            recommended_ctx_size=4096,
+            recommended_parallel=1,
+        )
+        out = io.StringIO()
+        with mock.patch("gpu_doctor.cli.LlamaCppClient"), mock.patch(
+            "gpu_doctor.cli.tune_llama_cpp", return_value=result
+        ) as llama_tune_mock:
+            with contextlib.redirect_stdout(out):
+                code = main(["tune", "--backend", "llama-cpp"])
+        self.assertEqual(code, 0)
+        self.assertEqual(llama_tune_mock.call_count, 1)
+        self.assertIn("llama.cpp Tune", out.getvalue())
+        self.assertIn("Recommended: --ctx-size 4096 --parallel 1", out.getvalue())
+
+    def test_tune_llama_cpp_rejects_apply(self) -> None:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(["tune", "--backend", "llama-cpp", "--apply"])
+        self.assertEqual(code, 2)
+        self.assertIn("only supported with --backend ollama", err.getvalue())
 
 
 if __name__ == "__main__":

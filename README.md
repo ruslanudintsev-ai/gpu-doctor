@@ -31,13 +31,14 @@ gpu-doctor benchmark --model llama3.2:3b --tokens 64
 gpu-doctor benchmark --contexts 2048,4096,8192 --tokens 64
 gpu-doctor tune --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor tune --model llama3.2:3b --apply
+gpu-doctor tune --backend llama-cpp --host http://127.0.0.1:8080
 gpu-doctor scan --llama-host http://127.0.0.1:8080
 gpu-doctor benchmark --backend llama-cpp --host http://127.0.0.1:8080 --tokens 64
 ```
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement.
 
-llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend.
+llama.cpp server support: `scan` auto-probes `http://127.0.0.1:8080` (or the URL passed via `--llama-host`) and shows the served model, `n_ctx`, slots and build information. `benchmark --backend llama-cpp` measures tokens/s from llama-server timings; context size is controlled by llama-server `--ctx-size`, so `--contexts`/`--num-ctx` are rejected for this backend. `tune --backend llama-cpp` reads the local GGUF header reported in `model_path`, estimates KV-cache memory per candidate context, checks it against effective free VRAM and recommends `--ctx-size`/`--parallel` for the next llama-server start; it also benchmarks the running server.
 
 `tune` estimates KV-cache memory for each candidate context, skips candidates that do not fit free VRAM, benchmarks the rest with `/api/generate` and recommends the largest context whose speed stays within 10% of the fastest measured one.
 
@@ -99,14 +100,14 @@ Findings:
 
 - NVIDIA GPUs only for now (no AMD/Intel/Apple detection yet).
 - WDDM memory telemetry is Windows-only and depends on the standard GPU performance counter classes.
-- Ollama supports scan/benchmark/tune; llama.cpp server supports scan metadata and benchmarking (no `tune` yet).
+- Ollama supports scan/benchmark/tune (including `--apply`); llama.cpp server supports scan metadata, benchmarking and context-size guidance via `tune --backend llama-cpp`.
 - Recommendations are heuristics, not guarantees. Treat them as a starting point for benchmarking.
 
 ## Roadmap
 
-- llama.cpp tune support (context is fixed at server startup, so guide `--ctx-size`/`--parallel`).
 - Machine-readable rules documentation and regression fixtures for reported issues.
 - Optional shell completion and config file for repeated checks.
+- Benchmark-driven llama.cpp guidance with restart helpers.
 
 ## Development
 

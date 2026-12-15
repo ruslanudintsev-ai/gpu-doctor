@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from .benchmark import BenchmarkResult, run_benchmark
+from .benchmark import BenchmarkResult, run_benchmark, run_llama_cpp_benchmark
 from .diagnose import AUTO_WDDM, DEFAULT_CONTEXTS, models_match, scan
+from .gguf import GgufError, read_gguf_metadata
+from .gpu import NvidiaSmiError, query_gpus
 from .kv import estimate_kv_cache
+from .llama_cpp import LlamaCppClient, LlamaCppError
 from .ollama import OllamaClient, OllamaError
-from .windows import WddmMemoryInfo, effective_free_vram_bytes
+from .windows import WddmMemoryInfo, effective_free_vram_bytes, query_wddm_memory
 
 GIB = 1024.0 ** 3
 
@@ -236,3 +240,201 @@ def apply_tune(
     )
     result.applied_model = target
     return target
+
+
+@dataclass
+class LlamaCppContextOption:
+    ctx_size: int
+    kv_cache_gib: Optional[float]
+    estimated_total_gib: Optional[float]
+    fits_vram: Optional[bool]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "ctx_size": self.ctx_size,
+            "kv_cache_gib": (
+                round(self.kv_cache_gib, 3) if self.kv_cache_gib is not None else None
+            ),
+            "estimated_total_gib": (
+                round(self.estimated_total_gib, 3)
+                if self.estimated_total_gib is not None
+                else None
+            ),
+            "fits_vram": self.fits_vram,
+        }
+
+
+@dataclass
+class LlamaCppTuneResult:
+    host: str
+    model: str
+    n_ctx_current: Optional[int]
+    total_slots: Optional[int]
+    free_vram_gib: Optional[float]
+    weights_gib: Optional[float]
+    kv_per_1k_tokens_gib: Optional[float] = None
+    candidates: List[LlamaCppContextOption] = field(default_factory=list)
+    recommended_ctx_size: Optional[int] = None
+    recommended_parallel: Optional[int] = None
+    current_fits_vram: Optional[bool] = None
+    benchmark: Optional[BenchmarkResult] = None
+    notes: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "host": self.host,
+            "model": self.model,
+            "n_ctx_current": self.n_ctx_current,
+            "total_slots": self.total_slots,
+            "free_vram_gib": (
+                round(self.free_vram_gib, 2) if self.free_vram_gib is not None else None
+            ),
+            "weights_gib": (
+                round(self.weights_gib, 2) if self.weights_gib is not None else None
+            ),
+            "kv_per_1k_tokens_gib": (
+                round(self.kv_per_1k_tokens_gib, 4)
+                if self.kv_per_1k_tokens_gib is not None
+                else None
+            ),
+            "candidates": [candidate.to_dict() for candidate in self.candidates],
+            "recommended_ctx_size": self.recommended_ctx_size,
+            "recommended_parallel": self.recommended_parallel,
+            "current_fits_vram": self.current_fits_vram,
+            "benchmark": self.benchmark.to_dict() if self.benchmark is not None else None,
+            "notes": list(self.notes),
+        }
+
+
+def tune_llama_cpp(
+    client: LlamaCppClient,
+    contexts: Sequence[int] = DEFAULT_CONTEXTS,
+    tokens: int = 32,
+    nvidia_smi_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    nvidia_smi_executable: str = "nvidia-smi",
+    wddm_memory: Any = AUTO_WDDM,
+) -> LlamaCppTuneResult:
+    """Estimate context sizes for llama.cpp using local GGUF metadata and VRAM."""
+    info = client.info()
+    context_list = sorted({int(ctx) for ctx in contexts if int(ctx) > 0})
+
+    gpus: List[Any] = []
+    try:
+        gpus = query_gpus(runner=nvidia_smi_runner, executable=nvidia_smi_executable)
+    except NvidiaSmiError:
+        gpus = []
+    wddm = query_wddm_memory() if wddm_memory is AUTO_WDDM else wddm_memory
+    free_bytes = effective_free_vram_bytes(gpus, wddm)
+    free_vram_gib = free_bytes / GIB if free_bytes is not None else None
+
+    metadata: Optional[Dict[str, Any]] = None
+    notes: List[str] = []
+    model_path = info.model_path
+    if not model_path:
+        notes.append("llama.cpp did not report model_path; KV-cache estimates are skipped.")
+    else:
+        try:
+            metadata = read_gguf_metadata(model_path)
+        except GgufError as exc:
+            notes.append(f"GGUF metadata unavailable ({exc}); KV-cache estimates are skipped.")
+
+    weights_bytes = info.model_size_bytes
+    if not weights_bytes and model_path and os.path.isfile(model_path):
+        try:
+            weights_bytes = os.path.getsize(model_path)
+        except OSError:
+            weights_bytes = None
+    weights_gib = weights_bytes / GIB if weights_bytes else None
+
+    candidates: List[LlamaCppContextOption] = []
+    kv_per_1k: Optional[float] = None
+    if metadata is not None:
+        per_1k = estimate_kv_cache(metadata, 1024, "f16")
+        if per_1k is not None:
+            kv_per_1k = per_1k.gib
+        for context in context_list:
+            estimate = estimate_kv_cache(metadata, context, "f16")
+            kv_gib = estimate.gib if estimate is not None else None
+            estimated_total = (
+                (weights_bytes + estimate.total_bytes) / GIB
+                if estimate is not None and weights_bytes
+                else None
+            )
+            fits: Optional[bool] = None
+            if estimated_total is not None and free_bytes is not None:
+                fits = estimated_total * GIB <= free_bytes * 0.95
+            candidates.append(
+                LlamaCppContextOption(
+                    ctx_size=context,
+                    kv_cache_gib=kv_gib,
+                    estimated_total_gib=estimated_total,
+                    fits_vram=fits,
+                )
+            )
+
+    fitting = [candidate for candidate in candidates if candidate.fits_vram is True]
+    recommended_ctx_size = (
+        max(fitting, key=lambda candidate: candidate.ctx_size).ctx_size if fitting else None
+    )
+    recommended_parallel = 1 if (info.total_slots or 1) > 1 else None
+
+    current_fits: Optional[bool] = None
+    if metadata is not None and info.n_ctx is not None and weights_bytes:
+        total_ctx = info.n_ctx * (info.total_slots or 1)
+        current_estimate = estimate_kv_cache(metadata, total_ctx, "f16")
+        if current_estimate is not None and free_bytes is not None:
+            current_fits = (weights_bytes + current_estimate.total_bytes) <= free_bytes * 0.95
+
+    total_slots = info.total_slots or 1
+    if total_slots > 1:
+        notes.append(
+            f"Server runs {total_slots} parallel slots; each slot multiplies KV-cache memory. "
+            "Start llama-server with `--parallel 1` for single-user inference."
+        )
+    if free_bytes is None:
+        notes.append("Free VRAM is unknown; VRAM fit estimates are skipped.")
+    if metadata is not None and candidates and all(
+        candidate.fits_vram is False for candidate in candidates
+    ):
+        notes.append(
+            "No candidate --ctx-size fits the VRAM estimate; use a smaller quantization/model."
+        )
+    if current_fits is False:
+        target_hint = f"--ctx-size {recommended_ctx_size}" if recommended_ctx_size else "a smaller --ctx-size"
+        notes.append(
+            f"Current n_ctx={info.n_ctx} across {total_slots} slot(s) may exceed free VRAM; "
+            f"restart llama-server with `{target_hint} --parallel 1`."
+        )
+    elif current_fits is True:
+        notes.append("Current llama.cpp context fits the free VRAM estimate.")
+
+    benchmark: Optional[BenchmarkResult] = None
+    try:
+        benchmark = run_llama_cpp_benchmark(
+            client,
+            model=info.display_name,
+            tokens=tokens,
+            num_ctx=info.n_ctx,
+        )
+    except LlamaCppError as exc:
+        notes.append(f"Benchmark failed: {exc}")
+    except Exception as exc:  # pragma: no cover - defensive for custom clients
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+            raise
+        notes.append(f"Benchmark failed: {exc}")
+
+    return LlamaCppTuneResult(
+        host=info.host,
+        model=info.display_name,
+        n_ctx_current=info.n_ctx,
+        total_slots=info.total_slots,
+        free_vram_gib=free_vram_gib,
+        weights_gib=weights_gib,
+        kv_per_1k_tokens_gib=kv_per_1k,
+        candidates=candidates,
+        recommended_ctx_size=recommended_ctx_size,
+        recommended_parallel=recommended_parallel,
+        current_fits_vram=current_fits,
+        benchmark=benchmark,
+        notes=notes,
+    )
