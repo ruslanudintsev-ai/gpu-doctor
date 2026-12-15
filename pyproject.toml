@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpu-doctor"
-version = "1.0.1"
+version = "1.0.2"
 description = "Diagnose slow local LLM inference and VRAM bottlenecks on Windows and Linux."
 readme = "README.md"
 license = { text = "MIT" }
