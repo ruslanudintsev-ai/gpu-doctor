@@ -40,6 +40,7 @@ gpu-doctor scan --fail-on warn
 gpu-doctor scan --export-env powershell --export-path fix-env.ps1
 gpu-doctor scan --export-env bash
 gpu-doctor scan --json
+gpu-doctor scan --csv > scan.csv
 gpu-doctor scan --model llama3.2:3b --contexts 2048,4096,8192,16384
 gpu-doctor benchmark --model llama3.2:3b --tokens 64
 gpu-doctor benchmark --runs 3 --warmup --tokens 64
@@ -60,6 +61,8 @@ gpu-doctor rules
 gpu-doctor rules --json
 gpu-doctor completion --shell bash
 ```
+
+The [CSV export](schema/scan-report.csv.md) stores one field per row with a JSON-encoded value. Use `--redact` before sharing a report.
 
 `scan` also reports the driver's CUDA version, GPU compute processes and any relevant Ollama environment overrides (`OLLAMA_NUM_PARALLEL`, `OLLAMA_KV_CACHE_TYPE`, `OLLAMA_CONTEXT_LENGTH`, `OLLAMA_FLASH_ATTENTION`, etc.). Add `--benchmark` to generate a few tokens inside the scan and correlate measured tokens/s with model placement. Use `--html report.html` for a self-contained shareable report (attach it to GitHub issues) and `--redact` to hide hosts, model paths, environment values and process names. `--save report.json` stores a JSON scan report; `--compare baseline.json` reports added/resolved finding codes, VRAM deltas and benchmark speed changes.
 
