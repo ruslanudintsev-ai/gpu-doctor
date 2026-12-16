@@ -27,3 +27,20 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check CLI help
         run: gpu-doctor --help
+
+  coverage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and CI-only coverage tooling
+        run: python -m pip install -e . "coverage>=7,<8"
+      - name: Measure branch coverage
+        run: python -m coverage run --branch --source=gpu_doctor -m unittest discover -s tests
+      - name: Show missing lines and branch destinations
+        if: always()
+        run: |
+          python -m coverage report --show-missing
+          python -m coverage report --show-missing --format=markdown >> "$GITHUB_STEP_SUMMARY"
