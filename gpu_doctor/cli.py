@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from pathlib import Path
@@ -272,7 +273,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit with code 1 when --compare reports newly added finding codes",
     )
-    scan_parser.add_argument("--json", action="store_true", help="Print JSON report")
+    output = scan_parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Print JSON report")
+    output.add_argument("--csv", action="store_true", help="Print CSV with JSON values")
 
     bench_parser = subparsers.add_parser(
         "benchmark",
@@ -530,6 +533,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 }
             if args.json:
                 print(json.dumps(data, ensure_ascii=False, indent=2))
+            elif args.csv:
+                writer = csv.writer(sys.stdout, lineterminator="\n")
+                writer.writerow(("field", "value"))
+                for key, value in data.items():
+                    writer.writerow((key, json.dumps(value, ensure_ascii=False)))
             else:
                 print(format_report(report, redact=args.redact))
                 if comparison is not None:

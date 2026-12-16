@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import json
 import unittest
@@ -58,6 +59,26 @@ class CliTests(unittest.TestCase):
                 tokens_per_second=21.3,
             ),
         )
+
+    def test_scan_csv_preserves_json_fields(self) -> None:
+        report = self.dummy_report()
+        for flags in ([], ["--redact"]):
+            with self.subTest(flags=flags), mock.patch("gpu_doctor.cli.scan", return_value=report):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = main(["scan", "--csv", *flags])
+                self.assertEqual(code, 0)
+                rows = csv.reader(io.StringIO(out.getvalue()))
+                self.assertEqual(next(rows), ["field", "value"])
+                pairs = list(rows)
+                expected = report.to_dict(redact=bool(flags))
+                self.assertEqual(len(pairs), len(expected))
+                self.assertEqual({k: json.loads(v) for k, v in pairs}, expected)
+
+    def test_scan_csv_conflicts_with_json(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err:
+            main(["scan", "--json", "--csv"])
+        self.assertEqual(err.exception.code, 2)
 
     def test_scan_json_output(self) -> None:
         out = io.StringIO()
